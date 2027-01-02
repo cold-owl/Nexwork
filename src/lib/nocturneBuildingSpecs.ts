@@ -136,7 +136,7 @@ export interface WallSegmentSpec {
   w: number;
   h: number;
   d: number;
-  kind: 'exterior' | 'partition' | 'railing' | 'pillar' | 'spandrel' | 'slab';
+  kind: 'exterior' | 'partition' | 'railing' | 'pillar' | 'spandrel' | 'slab' | 'ceiling';
   /** Optional window glazing pattern flags for exterior facade rendering */
   glazed?: boolean;
   /** Optional accent colour strip flag (neon applied ONLY in stage 5) */
@@ -387,6 +387,15 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
       slabThicknessM: 0.48,
     });
   }
+
+  // The room ceiling is the underside of the next floor slab, or the underside
+  // of the perimeter roof on the top floor. Keep every partition on that datum.
+  const getFloorCeilingY = (floorIndex: number): number => {
+    const nextFloor = floors[floorIndex + 1];
+    return nextFloor
+      ? nextFloor.elevationY - nextFloor.slabThicknessM
+      : shellH;
+  };
 
   // Clear monumental atrium void in center of upper floors
   const atriumW = Math.min(34, w * 0.36);
@@ -764,6 +773,21 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   addExteriorSide('west');
   addExteriorSide('east');
 
+  // Roof perimeter panels frame the central skylight. Their bounds are part of
+  // this specification so the renderer and overhead collision use identical geometry.
+  const roofThicknessM = 1.6;
+  const roofCenterY = shellH + roofThicknessM * 0.5;
+  const skylightW = atriumW + 4;
+  const skylightD = atriumD + 4;
+  const sideRoofW = (w - skylightW) * 0.5 + 1.4;
+  const sideRoofD = (d - skylightD) * 0.5 + 1.4;
+  walls.push(
+    { id: `${t.districtId}:ceiling:roof:n`, x: 0, y: roofCenterY, z: -(skylightD * 0.5 + sideRoofD * 0.5), w: w + 4.4, h: roofThicknessM, d: sideRoofD + 1.2, kind: 'ceiling' },
+    { id: `${t.districtId}:ceiling:roof:s`, x: 0, y: roofCenterY, z: skylightD * 0.5 + sideRoofD * 0.5, w: w + 4.4, h: roofThicknessM, d: sideRoofD + 1.2, kind: 'ceiling' },
+    { id: `${t.districtId}:ceiling:roof:w`, x: -(skylightW * 0.5 + sideRoofW * 0.5), y: roofCenterY, z: 0, w: sideRoofW + 1.2, h: roofThicknessM, d: skylightD, kind: 'ceiling' },
+    { id: `${t.districtId}:ceiling:roof:e`, x: skylightW * 0.5 + sideRoofW * 0.5, y: roofCenterY, z: 0, w: sideRoofW + 1.2, h: roofThicknessM, d: skylightD, kind: 'ceiling' },
+  );
+
   // 4. Ground-atrium side directory boards now have real supporting wall panels.
   // Their full footprints are also used by physics, so neither board floats nor
   // introduces a new obstruction inside the public entrance corridor.
@@ -777,10 +801,10 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     walls.push({
       id: `${t.districtId}:atrium:side-board-wall:${side < 0 ? 'west' : 'east'}`,
       x: side * atriumW * 0.5,
-      y: (t.floorHeightM - 0.6) * 0.5,
+      y: getFloorCeilingY(0) * 0.5,
       z: atriumSideBoardZ,
       w: 0.36,
-      h: t.floorHeightM - 0.6,
+      h: getFloorCeilingY(0),
       d: 5.08,
       kind: 'partition',
     });
@@ -919,7 +943,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         const rCx = b.centerX;
         const rW = rMaxX - rMinX;
         const rD = rMaxZ - rMinZ;
-        const roomPartH = t.floorHeightM - 0.6;
+        const roomPartH = getFloorCeilingY(fi) - flY;
         const portalClearH = 3.25;
 
         rooms.push({
@@ -1025,6 +1049,50 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
               kind: 'partition',
             });
           });
+
+          // Close the 0.42m gap at divider/front-wall T-junctions with a
+          // continuous return that overlaps both wall pieces by 0.03m.
+          const addFrontReturn = (side: 'left' | 'right', dividerX: number, hasPanel: boolean) => {
+            if (!hasPanel) return;
+            const gapMin = side === 'left' ? dividerX + 0.18 : rMaxX;
+            const gapMax = side === 'left' ? rMinX : dividerX - 0.18;
+            const gapWidth = gapMax - gapMin;
+            if (gapWidth <= 0.04) return;
+            const returnBounds = {
+              minX: gapMin - 0.03,
+              maxX: gapMax + 0.03,
+              minZ: frontZ - 0.17,
+              maxZ: frontZ + 0.17,
+            };
+            if (fi === 0 && intersectsLocalXZBounds(returnBounds, mainEntranceCorridor)) return;
+            walls.push({
+              id: `${r.roomId}:front:return:${side}`,
+              x: (gapMin + gapMax) * 0.5,
+              y: flY + roomPartH * 0.5,
+              z: frontZ,
+              w: gapWidth + 0.06,
+              h: roomPartH,
+              d: 0.34,
+              kind: 'partition',
+            });
+          };
+          if (bandIdx > 0) {
+            const dividerX = rMinX - 0.6;
+            addFrontReturn(
+              'left',
+              dividerX,
+              frontWallSegments.some((segment) => Math.abs(segment.min - rMinX) < 1e-6),
+            );
+          }
+          if (bandIdx + 1 < band.length) {
+            const nextRoomMinX = band[bandIdx + 1].bounds.minX;
+            const dividerX = nextRoomMinX - 0.6;
+            addFrontReturn(
+              'right',
+              dividerX,
+              frontWallSegments.some((segment) => Math.abs(segment.max - rMaxX) < 1e-6),
+            );
+          }
 
           const lintelH = roomPartH - portalClearH;
           if (lintelH > 0.2) {
@@ -1337,8 +1405,10 @@ export function buildMasterPhysicsWorld(): {
       const cat =
         w.kind === 'slab'
           ? 'floor'
-          : w.kind === 'railing'
-            ? 'railing'
+          : w.kind === 'ceiling'
+            ? 'ceiling'
+            : w.kind === 'railing'
+              ? 'railing'
             : w.kind === 'pillar'
               ? 'pillar'
               : 'wall';
@@ -1401,6 +1471,41 @@ export function buildMasterPhysicsWorld(): {
       manualOpen: false,
       collider: doorCollider,
     });
+
+    // Protect every elevator landing with a normally-closed gate. Only the
+    // landing aligned with the cabin may become passable.
+    const elevatorDepthM = b.elevator.localMaxZ - b.elevator.localMinZ;
+    const elevatorCenterZ = (b.elevator.localMinZ + b.elevator.localMaxZ) * 0.5;
+    for (const floor of b.floors) {
+      const landingDoorId = `${b.elevator.id}:landing:${floor.index}`;
+      const collider: AABBCollider = {
+        id: `${landingDoorId}:col`,
+        category: 'door',
+        doorId: landingDoorId,
+        minX: ox + b.elevator.localMinX - 0.12,
+        maxX: ox + b.elevator.localMinX + 0.12,
+        minY: floor.elevationY,
+        maxY: floor.elevationY + 2.45,
+        minZ: oz + b.elevator.localMinZ,
+        maxZ: oz + b.elevator.localMaxZ,
+      };
+      registerCollider(collider);
+      doors.push({
+        id: landingDoorId,
+        centerX: ox + b.elevator.localMinX,
+        centerY: floor.elevationY,
+        centerZ: oz + elevatorCenterZ,
+        slideAxis: 'z',
+        widthM: elevatorDepthM,
+        heightM: 2.45,
+        autoOpenRadiusM: 0,
+        openProgress: floor.index === 0 ? 1 : 0,
+        manualOpen: false,
+        collider,
+        elevatorId: b.elevator.id,
+        elevatorFloorIndex: floor.index,
+      });
+    }
 
     // 4. Physical staircases
     for (const s of b.stairs) {
