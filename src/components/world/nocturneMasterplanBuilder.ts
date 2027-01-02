@@ -1874,8 +1874,8 @@ function buildCivicEntrancePlaza(
       castShadow: false,
       receiveShadow: false,
     });
-    for (const bz of [10, 16, 22, 28, 34, 40, 46]) {
-      const bx = sgn * 7.85;
+    for (const bz of CIVIC_PLAZA_LAYOUT.pathBollards.z) {
+      const bx = sgn * CIVIC_PLAZA_LAYOUT.pathBollards.offsetX;
       plazaBatcher.addBox(bollardGeo, mats.gunmetal, 1, 1, 1, bx, 0.56, bz, {
         ...parentOpts,
         castShadow: false,
