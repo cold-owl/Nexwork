@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getAtlasBuildings } from './nocturneAtlas';
 import { MEGABUILDING_SPECS, type WallSegmentSpec } from './nocturneBuildingSpecs';
-import { MASTERPLAN_DISTRICTS, getMasterplanRoadSegments } from './nocturneMasterplan';
+import { MASTERPLAN_DISTRICTS, getMasterplanCenterWorld, getMasterplanRoadSegments } from './nocturneMasterplan';
 import {
   NOCTURNE_MINIMAP_SIZE,
   compassBearingToCardinal,
@@ -21,7 +21,74 @@ import {
   projectNocturneFloorPlayer,
   projectNocturneFloorPlayerClamped,
   resolveMiniMapDimensions,
+  resolveAutomaticMiniMapLevel,
 } from './nocturneMiniMap';
+
+
+test('automatic minimap level follows the real player context without manual tabs', () => {
+  for (const district of MASTERPLAN_DISTRICTS) {
+    const center = getMasterplanCenterWorld(district);
+    assert.equal(
+      resolveAutomaticMiniMapLevel({
+        insideBuilding: false,
+        districtId: district.id,
+        playerX: center.x,
+        playerZ: center.z,
+      }),
+      'district',
+      `${district.id} should open its close-up when the player is in its parcel`,
+    );
+
+    assert.equal(
+      resolveAutomaticMiniMapLevel({
+        insideBuilding: true,
+        districtId: district.id,
+        playerX: 9000,
+        playerZ: -9000,
+      }),
+      'floor',
+      'interior context takes precedence over world coordinates',
+    );
+
+    assert.equal(
+      resolveAutomaticMiniMapLevel({
+        insideBuilding: false,
+        districtId: district.id,
+        playerX: center.x + district.widthM + 100,
+        playerZ: center.z + district.depthM + 100,
+      }),
+      'city',
+      'far-away roaming returns to the city overview',
+    );
+  }
+});
+
+test('automatic district zoom includes a small approach apron but does not stick outside the district', () => {
+  const district = MASTERPLAN_DISTRICTS.find((entry) => entry.id === 'central-nexus')!;
+  const center = getMasterplanCenterWorld(district);
+  const edgeX = center.x + district.widthM * 0.5 + 20;
+
+  assert.equal(
+    resolveAutomaticMiniMapLevel({
+      insideBuilding: false,
+      districtId: district.id,
+      playerX: edgeX,
+      playerZ: center.z,
+    }),
+    'district',
+    'the map should switch before the player reaches the building entrance',
+  );
+  assert.equal(
+    resolveAutomaticMiniMapLevel({
+      insideBuilding: false,
+      districtId: district.id,
+      playerX: edgeX + 20,
+      playerZ: center.z,
+    }),
+    'city',
+    'the map should return to city scale when the player leaves the approach apron',
+  );
+});
 
 test('city minimap derives all nine canonical districts, real building footprints, plazas, parks, and transit', () => {
   const layout = createNocturneCityMiniMapLayout();
@@ -297,9 +364,11 @@ test('responsive minimap dimensions stay compact on mobile and expand cleanly on
   const desktopExpanded = resolveMiniMapDimensions(1440, 900, true);
 
   assert.equal(mobileCompact.isCompact, true);
-  assert.ok(mobileCompact.panelWidthPx <= 220);
-  assert.ok(mobileExpanded.panelWidthPx <= 366);
+  assert.ok(mobileCompact.panelWidthPx <= 160);
+  assert.ok(mobileExpanded.panelWidthPx <= 300);
   assert.equal(desktopCompact.isCompact, false);
+  assert.ok(desktopCompact.panelWidthPx <= 184);
   assert.ok(desktopExpanded.panelWidthPx > desktopCompact.panelWidthPx);
+  assert.ok(mobileCompact.maxSvgHeightPx <= 128);
   assert.ok(getBuildingEntranceWorld('central-nexus').z < 0, 'Central Nexus door faces north (-Z)');
 });

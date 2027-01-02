@@ -440,7 +440,31 @@ export function compassBearingToCardinal(bearingDeg: number): string {
   return CARDINALS[idx];
 }
 
-/** Responsive panel sizing helper that keeps the map compact on mobile and legible on desktop. */
+/**
+ * Automatically chooses the useful map scale from the real player location:
+ * floor plan inside a building, district plan on its parcel/approach, otherwise city.
+ */
+export function resolveAutomaticMiniMapLevel(params: {
+  insideBuilding: boolean;
+  districtId: MasterplanDistrictId;
+  playerX: number;
+  playerZ: number;
+  districtPaddingM?: number;
+}): MiniMapLevel {
+  if (params.insideBuilding) return 'floor';
+  if (!Number.isFinite(params.playerX) || !Number.isFinite(params.playerZ)) return 'city';
+
+  const district = MASTERPLAN_DISTRICTS.find((entry) => entry.id === params.districtId);
+  if (!district) return 'city';
+
+  const center = getMasterplanCenterWorld(district);
+  const padding = Math.max(0, params.districtPaddingM ?? 24);
+  const withinDistrictX = Math.abs(params.playerX - center.x) <= district.widthM * 0.5 + padding;
+  const withinDistrictZ = Math.abs(params.playerZ - center.z) <= district.depthM * 0.5 + padding;
+  return withinDistrictX && withinDistrictZ ? 'district' : 'city';
+}
+
+/** Compact fixed panel dimensions; expanded sizing remains available to other callers. */
 export function resolveMiniMapDimensions(
   viewportWidth: number,
   viewportHeight: number,
@@ -450,18 +474,18 @@ export function resolveMiniMapDimensions(
   const vh = Math.max(480, Number.isFinite(viewportHeight) ? viewportHeight : 720);
   const isCompact = vw < 640;
   if (expanded) {
-    const target = isCompact ? Math.min(340, vw - 24) : Math.min(420, Math.round(vw * 0.34));
+    const target = isCompact ? Math.min(280, vw - 20) : Math.min(360, Math.round(vw * 0.28));
     return {
       panelWidthPx: Math.max(220, target),
       isCompact,
-      maxSvgHeightPx: Math.round(Math.min(320, vh * 0.44)),
+      maxSvgHeightPx: Math.round(Math.min(300, vh * 0.38)),
     };
   }
-  const target = isCompact ? Math.min(208, vw - 24) : 256;
+  const target = isCompact ? Math.min(160, vw - 20) : 184;
   return {
-    panelWidthPx: Math.max(188, target),
+    panelWidthPx: Math.max(152, target),
     isCompact,
-    maxSvgHeightPx: Math.round(Math.min(200, vh * 0.28)),
+    maxSvgHeightPx: Math.round(Math.min(128, vh * 0.24)),
   };
 }
 

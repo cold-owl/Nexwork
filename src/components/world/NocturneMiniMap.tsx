@@ -10,11 +10,7 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronUp,
-  Layers,
   LocateFixed,
-  Maximize2,
-  Minimize2,
-  Navigation,
   X,
 } from 'lucide-react';
 import type { NocturneOrientationSnapshot } from '../../lib/nocturneEvents';
@@ -24,7 +20,6 @@ import {
   buildSketchRectPath,
 } from '../../lib/illustratedSpatialSystem';
 import {
-  DEFAULT_MINIMAP_LAYERS,
   NOCTURNE_MINIMAP_SIZE,
   compassBearingToCardinal,
   computeMiniMapGuidance,
@@ -37,6 +32,7 @@ import {
   projectNocturneDistrictPlayer,
   projectNocturneFloorPlayer,
   projectNocturneFloorPlayerClamped,
+  resolveAutomaticMiniMapLevel,
   resolveMiniMapDimensions,
   type CityMiniMapLayout,
   type DistrictMiniMapLayout,
@@ -56,6 +52,22 @@ interface NocturneMiniMapProps {
   onRoomSelect?: (roomId: string, route: string) => void;
   externalDestination?: MiniMapDestination | null;
 }
+
+const CITY_MAP_LAYERS: MiniMapLayerVisibility = {
+  transit: false,
+  details: false,
+  labels: true,
+};
+const DISTRICT_MAP_LAYERS: MiniMapLayerVisibility = {
+  transit: false,
+  details: true,
+  labels: true,
+};
+const FLOOR_MAP_LAYERS: MiniMapLayerVisibility = {
+  transit: false,
+  details: false,
+  labels: true,
+};
 
 function ptsToSvg(pts: readonly MiniMapPoint[]): string {
   return pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
@@ -1018,14 +1030,10 @@ function NocturneMiniMap({
   onRoomSelect,
   externalDestination = null,
 }: NocturneMiniMapProps) {
-  const [expanded, setExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [layersOpen, setLayersOpen] = useState(false);
-  const [layers, setLayers] = useState<MiniMapLayerVisibility>(DEFAULT_MINIMAP_LAYERS);
   const [manualLevel, setManualLevel] = useState<MiniMapLevel | null>(null);
   const [focusedDistrictId, setFocusedDistrictId] = useState<MasterplanDistrictId | null>(null);
-  const [manualFloorIndex, setManualFloorIndex] = useState<number | null>(null);
-  const [destination, setDestination] = useState<MiniMapDestination | null>(externalDestination);
+  const [destination, setDestination] = useState<MiniMapDestination | null>(externalDestination ?? null);
   const [hoverLabel, setHoverLabel] = useState<string | null>(null);
   const [viewport, setViewport] = useState(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
@@ -1033,7 +1041,7 @@ function NocturneMiniMap({
   }));
 
   useEffect(() => {
-    if (externalDestination !== null) {
+    if (externalDestination !== undefined) {
       setDestination(externalDestination);
     }
   }, [externalDestination]);
@@ -1047,25 +1055,27 @@ function NocturneMiniMap({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Automatically clear manual overrides when the player walks into/out of a building or changes floors
+  // Manual map previews yield back to automatic tracking as soon as the player's
+  // physical district/building context changes. Floor always follows the live player.
   useEffect(() => {
     setManualLevel(null);
-    if (orientation.insideBuilding) {
-      setFocusedDistrictId(orientation.districtId);
-    }
-  }, [orientation.insideBuilding, orientation.districtId]);
-
-  useEffect(() => {
-    setManualFloorIndex(null);
-  }, [orientation.floorIndex, orientation.buildingId]);
+    setFocusedDistrictId(orientation.districtId);
+  }, [orientation.insideBuilding, orientation.districtId, orientation.buildingId]);
 
   const colors = useMiniMapColors(theme);
   const { palette } = colors;
   const atlasBuildings = useMemo(() => getAtlasBuildings(), []);
   const cityLayout = useMemo(() => createNocturneCityMiniMapLayout(), []);
 
-  const activeLevel: MiniMapLevel = manualLevel ?? (orientation.insideBuilding ? 'floor' : 'city');
-  const targetDistrictId: MasterplanDistrictId = focusedDistrictId ?? orientation.districtId;
+  const automaticLevel = resolveAutomaticMiniMapLevel({
+    insideBuilding: orientation.insideBuilding,
+    districtId: orientation.districtId,
+    playerX: orientation.playerX,
+    playerZ: orientation.playerZ,
+  });
+  const activeLevel: MiniMapLevel = manualLevel ?? automaticLevel;
+  const targetDistrictId: MasterplanDistrictId =
+    manualLevel === 'district' && focusedDistrictId ? focusedDistrictId : orientation.districtId;
 
   const building = useMemo(() => {
     if (orientation.buildingId && targetDistrictId === orientation.districtId) {
@@ -1075,11 +1085,7 @@ function NocturneMiniMap({
     return atlasBuildings.find((b) => b.districtId === targetDistrictId) ?? atlasBuildings[0] ?? null;
   }, [atlasBuildings, orientation.buildingId, orientation.districtId, targetDistrictId]);
 
-  const inspectedFloorIndex =
-    manualFloorIndex ??
-    (orientation.insideBuilding && building?.districtId === orientation.districtId
-      ? orientation.floorIndex
-      : 0);
+  const inspectedFloorIndex = orientation.floorIndex;
 
   const districtLayout = useMemo(
     () => (activeLevel === 'district' ? createNocturneDistrictMiniMapLayout(targetDistrictId) : null),
@@ -1094,11 +1100,21 @@ function NocturneMiniMap({
     [activeLevel, building, inspectedFloorIndex],
   );
 
-  const dims = resolveMiniMapDimensions(viewport.width, viewport.height, expanded);
+  const dims = resolveMiniMapDimensions(viewport.width, viewport.height, false);
+  const layers =
+    activeLevel === 'district'
+      ? DISTRICT_MAP_LAYERS
+      : activeLevel === 'floor'
+        ? FLOOR_MAP_LAYERS
+        : CITY_MAP_LAYERS;
   const accent = DISTRICT_INK_ACCENTS[orientation.districtId]?.[theme] ?? palette.accent;
   const svgRotationDeg = headingYawToSvgRotationDeg(orientation.headingDeg);
   const compassBearingDeg = headingYawToCompassBearingDeg(orientation.headingDeg);
   const cardinal = compassBearingToCardinal(compassBearingDeg);
+  // Pathfinding is more expensive than marker projection. Replan at 2m steps,
+  // not on every tiny per-frame player-coordinate update.
+  const guidancePlayerX = Math.round(orientation.playerX / 2) * 2;
+  const guidancePlayerZ = Math.round(orientation.playerZ / 2) * 2;
 
   const guidance = useMemo(
     () =>
@@ -1109,8 +1125,8 @@ function NocturneMiniMap({
             playerInsideBuilding: orientation.insideBuilding,
             playerFloorIndex: orientation.floorIndex,
             playerLocationId: orientation.locationId,
-            playerX: orientation.playerX,
-            playerZ: orientation.playerZ,
+            playerX: guidancePlayerX,
+            playerZ: guidancePlayerZ,
             destination,
           })
         : null,
@@ -1121,12 +1137,16 @@ function NocturneMiniMap({
       orientation.floorIndex,
       orientation.insideBuilding,
       orientation.locationId,
-      orientation.playerX,
-      orientation.playerZ,
+      guidancePlayerX,
+      guidancePlayerZ,
     ],
   );
 
   // Strict canonical room ID match (never substitutes display names)
+  useEffect(() => {
+    if (guidance?.status === 'arrived') setDestination(null);
+  }, [guidance?.status]);
+
   const activeRoomId =
     orientation.insideBuilding &&
     floorLayout &&
@@ -1141,7 +1161,6 @@ function NocturneMiniMap({
       const dist = cityLayout.districts.find((d) => d.id === districtId);
       setFocusedDistrictId(districtId);
       setManualLevel('district');
-      setManualFloorIndex(null);
       if (dist) {
         setDestination({
           kind: 'district',
@@ -1189,23 +1208,16 @@ function NocturneMiniMap({
     }
   }, [destination, onDistrictSelect, onRoomSelect]);
 
-  const handleSwitchLevel = useCallback((level: MiniMapLevel) => {
-    setManualLevel(level);
+  const handlePreviewFloor = useCallback(() => {
+    setManualLevel('floor');
     setHoverLabel(null);
-    if (level === 'city') {
-      setManualFloorIndex(null);
-    }
   }, []);
 
-  const handleRecenter = useCallback(() => {
+  const handleReturnToAutomatic = useCallback(() => {
+    setManualLevel(null);
     setFocusedDistrictId(orientation.districtId);
-    setManualFloorIndex(null);
-    setManualLevel(orientation.insideBuilding ? 'floor' : 'city');
-  }, [orientation.districtId, orientation.insideBuilding]);
-
-  const toggleLayer = useCallback((key: keyof MiniMapLayerVisibility) => {
-    setLayers((prev) => ({ ...prev, [key]: !prev[key] }));
-  }, []);
+    setHoverLabel(null);
+  }, [orientation.districtId]);
 
   const sketchBorderPath = useMemo(
     () => buildSketchRectPath(NOCTURNE_MINIMAP_SIZE.width, NOCTURNE_MINIMAP_SIZE.height, 2.2, 1.1),
@@ -1304,12 +1316,6 @@ function NocturneMiniMap({
           : orientation.floorLabel || 'Street · Plaza');
 
   const playerMarker = cityPlayer ?? districtPlayer ?? floorPlayer;
-  const isPreviewingOtherFloor =
-    activeLevel === 'floor' &&
-    orientation.insideBuilding &&
-    building?.districtId === orientation.districtId &&
-    inspectedFloorIndex !== orientation.floorIndex;
-
   return (
     <aside
       data-testid="nocturne-minimap"
@@ -1325,81 +1331,58 @@ function NocturneMiniMap({
             ? 'District architectural minimap'
             : 'City field guide minimap'
       }
-      className="pointer-events-auto fixed overflow-hidden transition-[width] duration-200 ease-out"
+      className="pointer-events-auto fixed overflow-hidden transition-[width,opacity] duration-200 ease-out"
       style={{
         zIndex: 22,
         width: `${dims.panelWidthPx}px`,
         top: 'max(52px, calc(env(safe-area-inset-top, 0px) + 48px))',
-        right: 'max(12px, env(safe-area-inset-right, 0px))',
+        right: 'max(8px, env(safe-area-inset-right, 0px))',
         color: palette.ink,
         background: `linear-gradient(150deg, ${palette.paper} 0%, ${palette.paperAlt} 100%)`,
-        border: `1.2px solid ${palette.outline}`,
+        border: `1px solid ${palette.outlineSoft}`,
         boxShadow:
           theme === 'dark'
-            ? '3px 4px 0 rgba(0,0,0,0.34), inset 0 0 0 1px rgba(255,255,255,0.04)'
-            : '3px 4px 0 rgba(34,28,51,0.16), inset 0 0 0 1px rgba(255,255,255,0.58)',
+            ? '2px 3px 0 rgba(0,0,0,0.24)'
+            : '2px 3px 0 rgba(34,28,51,0.12)',
       }}
     >
-      {/* Header strip */}
+      {/* One small status strip; the map scale follows the live player automatically. */}
       <div
-        className="h-8 px-2 flex items-center justify-between gap-1.5 border-b"
+        className="h-7 px-2 flex items-center justify-between gap-2 border-b"
         style={{ borderColor: palette.outlineSoft }}
       >
         <div className="min-w-0 flex items-center gap-1.5">
           <span
             aria-hidden="true"
-            className="w-2 h-2 shrink-0 rotate-45"
+            className="w-1.5 h-1.5 shrink-0 rotate-45"
             style={{ backgroundColor: accent }}
           />
-          <span className="font-mono text-[9.5px] font-bold tracking-[0.06em] truncate">
-            {activeLevel === 'floor' ? 'Floor Plan' : activeLevel === 'district' ? 'District' : 'Field Map'}
+          <span className="font-mono text-[9px] font-bold uppercase tracking-[0.08em] shrink-0">
+            {activeLevel === 'floor' ? 'Floor' : activeLevel === 'district' ? 'District' : 'City'}
           </span>
-          <span className="font-mono text-[8px] opacity-60 shrink-0 tabular-nums">
-            {`${Math.round(compassBearingDeg).toString().padStart(3, '0')}° ${cardinal}`}
+          <span className="font-mono text-[8px] opacity-60 truncate">
+            {activeLevel === 'floor' ? (floorLayout?.floorLabel ?? orientation.floorLabel) : orientation.districtName}
           </span>
         </div>
-
-        <div className="flex items-center gap-0.5 shrink-0 relative">
-          {!collapsed ? (
-            <>
-              <button
-                type="button"
-                onClick={handleRecenter}
-                className="w-6 h-6 flex items-center justify-center hover:text-accent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-                aria-label="Center on my location"
-                title="Center on me"
-              >
-                <LocateFixed className="w-3 h-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setLayersOpen((v) => !v)}
-                className={`w-6 h-6 flex items-center justify-center hover:text-accent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
-                  layersOpen ? 'text-accent' : ''
-                }`}
-                aria-label="Map layers"
-                aria-expanded={layersOpen}
-                title="Layers"
-              >
-                <Layers className="w-3 h-3" aria-hidden="true" />
-              </button>
-            </>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="font-mono text-[8px] opacity-55 tabular-nums">
+            {Math.round(compassBearingDeg)}° {cardinal}
+          </span>
+          {manualLevel !== null ? (
+            <button
+              type="button"
+              onClick={handleReturnToAutomatic}
+              className="h-5 px-1 text-[8px] font-mono font-bold opacity-75 hover:opacity-100 cursor-pointer"
+              aria-label="Return to automatic map level"
+              title="Automatic map"
+            >
+              <LocateFixed className="w-3 h-3" aria-hidden="true" />
+            </button>
           ) : null}
           <button
             type="button"
-            onClick={() => setExpanded((value) => !value)}
-            className="w-6 h-6 flex items-center justify-center hover:text-accent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
-            aria-label={expanded ? 'Shrink minimap' : 'Expand minimap'}
-            aria-expanded={expanded}
-          >
-            {expanded
-              ? <Minimize2 className="w-3 h-3" aria-hidden="true" />
-              : <Maximize2 className="w-3 h-3" aria-hidden="true" />}
-          </button>
-          <button
-            type="button"
             onClick={() => setCollapsed((value) => !value)}
-            className="w-6 h-6 flex items-center justify-center hover:text-accent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
+            className="w-5 h-5 flex items-center justify-center hover:text-accent cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent"
             aria-label={collapsed ? 'Show minimap' : 'Collapse minimap'}
             aria-expanded={!collapsed}
           >
@@ -1412,84 +1395,7 @@ function NocturneMiniMap({
 
       {!collapsed ? (
         <>
-          {/* Clean segmented underline tabs for City / District / Floor */}
-          <div
-            className="px-2 h-7 flex items-center justify-between gap-2 border-b"
-            style={{ borderColor: palette.outlineSoft }}
-          >
-            <div className="flex items-center gap-2.5" role="tablist" aria-label="Map level">
-              {(['city', 'district', 'floor'] as const).map((lvl) => {
-                const isSelected = activeLevel === lvl;
-                return (
-                  <button
-                    key={lvl}
-                    type="button"
-                    role="tab"
-                    aria-selected={isSelected}
-                    onClick={() => handleSwitchLevel(lvl)}
-                    className={`h-7 text-[9.5px] font-mono font-bold whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
-                      isSelected ? 'border-accent text-accent' : 'border-transparent opacity-65 hover:opacity-100'
-                    }`}
-                    style={isSelected ? { borderColor: accent, color: accent } : undefined}
-                  >
-                    {lvl === 'city' ? 'City' : lvl === 'district' ? 'District' : 'Floor'}
-                  </button>
-                );
-              })}
-            </div>
-
-            {activeLevel === 'floor' && building ? (
-              <div className="flex items-center gap-1" aria-label="Floor selector">
-                {building.floors.map((fl) => {
-                  const isFlActive = fl.index === inspectedFloorIndex;
-                  return (
-                    <button
-                      key={fl.index}
-                      type="button"
-                      onClick={() => setManualFloorIndex(fl.index)}
-                      aria-pressed={isFlActive}
-                      aria-label={`View ${fl.label}`}
-                      className={`min-w-[18px] h-5 px-1 font-mono text-[8.5px] font-bold cursor-pointer border-b ${
-                        isFlActive ? 'opacity-100' : 'opacity-50 hover:opacity-90 border-transparent'
-                      }`}
-                      style={isFlActive ? { color: accent, borderColor: accent } : undefined}
-                    >
-                      {`L${fl.index + 1}`}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : activeLevel !== 'city' ? (
-              <button
-                type="button"
-                onClick={() => handleSwitchLevel('city')}
-                className="font-mono text-[8.5px] font-bold opacity-70 hover:opacity-100 whitespace-nowrap cursor-pointer"
-              >
-                All city
-              </button>
-            ) : null}
-          </div>
-
-          {/* Optional compact layers bar */}
-          {layersOpen ? (
-            <div
-              className="px-2.5 py-1.5 flex items-center justify-between gap-2 border-b text-[9px] font-mono"
-              style={{ borderColor: palette.outlineSoft, backgroundColor: palette.paperInset }}
-            >
-              {(['transit', 'details', 'labels'] as const).map((key) => (
-                <label key={key} className="inline-flex items-center gap-1 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={layers[key]}
-                    onChange={() => toggleLayer(key)}
-                    className="w-3 h-3 accent-current cursor-pointer"
-                  />
-                  <span className="capitalize">{key}</span>
-                </label>
-              ))}
-            </div>
-          ) : null}
-
+          {/* Compact map plate. Detail level is selected automatically for the current scale. */}
           {/* Main SVG architectural map plate */}
           <div className="px-1.5 pt-1.5 relative">
             <svg
@@ -1537,7 +1443,7 @@ function NocturneMiniMap({
                     layout={districtLayout}
                     theme={theme}
                     layers={layers}
-                    onEnterBuilding={() => handleSwitchLevel('floor')}
+                    onEnterBuilding={handlePreviewFloor}
                     onHover={setHoverLabel}
                   />
                 ) : activeLevel === 'floor' && floorLayout ? (
@@ -1681,47 +1587,35 @@ function NocturneMiniMap({
             </svg>
           </div>
 
-          {/* Active destination navigation strip */}
           {destination && guidance ? (
             <div
-              className="mx-1.5 mt-1 px-2 py-1.5 border flex items-center justify-between gap-2"
+              className="h-7 px-2 border-t flex items-center justify-between gap-2"
               style={{
-                borderColor: palette.warmHighlight,
-                backgroundColor: `${palette.warmHighlight}14`,
+                borderColor: palette.outlineSoft,
+                backgroundColor: `${palette.warmHighlight}0c`,
               }}
               data-testid="minimap-guidance-strip"
             >
-              <div className="min-w-0 flex items-start gap-1.5">
-                <Navigation
-                  className="w-3 h-3 mt-0.5 shrink-0"
-                  style={{ color: palette.warmHighlight }}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0">
-                  <p className="text-[9.5px] font-bold leading-tight truncate">{guidance.headline}</p>
-                  <p className="font-mono text-[8px] opacity-70 truncate">{guidance.detail}</p>
-                </div>
-              </div>
+              <span className="min-w-0 font-mono text-[8px] truncate">
+                <strong>{shortLabel(destination.label, 20)}</strong>
+                <span className="opacity-60"> · {guidance.status === 'arrived' ? 'Arrived' : `${guidance.distanceM}m ${guidance.cardinal}`}</span>
+              </span>
               <div className="flex items-center gap-1 shrink-0">
                 {guidance.status !== 'arrived' ? (
                   <button
                     type="button"
                     onClick={handleTravelDestination}
-                    className="h-6 px-2 font-mono text-[9px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
-                    style={{
-                      backgroundColor: palette.accent,
-                      color: '#fff',
-                    }}
+                    className="h-5 px-1.5 font-mono text-[8px] font-bold inline-flex items-center gap-0.5 cursor-pointer"
+                    style={{ backgroundColor: palette.accent, color: '#fff' }}
                     aria-label={`Travel to ${destination.label}`}
                   >
-                    Go
-                    <ArrowRight className="w-2.5 h-2.5" aria-hidden="true" />
+                    Go <ArrowRight className="w-2.5 h-2.5" aria-hidden="true" />
                   </button>
                 ) : null}
                 <button
                   type="button"
                   onClick={() => setDestination(null)}
-                  className="w-6 h-6 flex items-center justify-center opacity-65 hover:opacity-100 cursor-pointer"
+                  className="w-5 h-5 flex items-center justify-center opacity-60 hover:opacity-100 cursor-pointer"
                   aria-label="Clear destination"
                   title="Clear destination"
                 >
@@ -1729,42 +1623,23 @@ function NocturneMiniMap({
                 </button>
               </div>
             </div>
-          ) : null}
-
-          {/* Contextual footer — shows only info relevant to current map level */}
-          <div
-            className="px-2.5 py-1.5 mt-1 border-t flex items-center justify-between gap-2"
-            style={{ borderColor: palette.outlineSoft }}
-          >
-            <div className="min-w-0">
-              <p className="text-[10px] font-bold truncate">
+          ) : (
+            <div
+              className="h-7 px-2 border-t flex items-center justify-between gap-2"
+              style={{ borderColor: palette.outlineSoft }}
+            >
+              <span className="min-w-0 text-[9px] font-semibold truncate">
                 {activeLevel === 'floor' && floorLayout
                   ? floorLayout.buildingName
                   : activeLevel === 'district' && districtLayout
                     ? districtLayout.name
                     : orientation.districtName}
-              </p>
-              <p className="font-mono text-[8px] truncate opacity-65">
-                {contextSubtitle}
-              </p>
-            </div>
-            {isPreviewingOtherFloor ? (
-              <button
-                type="button"
-                onClick={() => setManualFloorIndex(null)}
-                className="font-mono text-[8.5px] font-bold underline shrink-0 cursor-pointer"
-                style={{ color: accent }}
-              >
-                My floor
-              </button>
-            ) : (
-              <span className="font-mono text-[8px] shrink-0 opacity-60 tabular-nums">
-                {activeLevel === 'floor' && floorLayout
-                  ? floorLayout.floorLabel
-                  : `${Math.round(orientation.playerX)}, ${Math.round(orientation.playerZ)}`}
               </span>
-            )}
-          </div>
+              <span className="font-mono text-[8px] opacity-60 shrink-0 truncate">
+                {shortLabel(contextSubtitle, 22)}
+              </span>
+            </div>
+          )}
         </>
       ) : (
         <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
