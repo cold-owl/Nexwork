@@ -40,7 +40,7 @@ export class ErrorBoundary extends Component<Props, State> {
             Something interrupted this view
           </h1>
           <p className="mt-3 text-sm text-ink-secondary">
-            Your saved data was not affected. Reload this page or return home to continue working.
+            Any changes confirmed as saved remain in your account. Edits that were still in progress may need to be retried. Reload this page or return home to continue.
           </p>
           <div className="mt-6 flex items-center justify-center gap-3">
             <Button onClick={() => window.location.reload()}>Reload page</Button>
