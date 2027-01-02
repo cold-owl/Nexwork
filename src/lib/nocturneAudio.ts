@@ -647,6 +647,25 @@ export class NocturneAudioEngine {
     this.vehicleWindGain.gain.setTargetAtTime(windGain, now, 0.3);
   }
 
+  /** Read-only runtime diagnostics used by E2E health checks and support reports. */
+  getDiagnostics(): {
+    supported: boolean;
+    initialized: boolean;
+    enabled: boolean;
+    contextState: AudioContextState | 'unavailable';
+    masterVolume: number;
+    targetMasterGain: number;
+  } {
+    return {
+      supported: Boolean(this.ctx),
+      initialized: this.initialized,
+      enabled: this.prefs.enabled,
+      contextState: this.ctx?.state ?? 'unavailable',
+      masterVolume: this.prefs.masterVolume,
+      targetMasterGain: this.prefs.enabled ? this.prefs.masterVolume * 0.22 : 0,
+    };
+  }
+
   /** Suspend all synthesis while the World is hidden or inactive. */
   setWorldActive(active: boolean): void {
     if (!this.ctx || this.ctx.state === 'closed') return;
