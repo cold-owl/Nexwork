@@ -5,6 +5,7 @@ import {
   MEGABUILDING_SPECS,
   buildMasterPhysicsWorld,
   getMegabuildingSpec,
+  getBuildingExteriorExitSpawnWorld,
   getPlazaSpawnWorld,
   locatePlayerInWorld,
 } from './nocturneBuildingSpecs.ts';
@@ -70,6 +71,35 @@ function capsuleOverlapsCollider(
 }
 
 describe('Phase 7 — render-to-physics geometry reconciliation', () => {
+  it('returns the physical player fully outside every building after an exit across all entrance orientations', () => {
+    for (const spec of MEGABUILDING_SPECS) {
+      const spawn = getBuildingExteriorExitSpawnWorld(spec.districtId);
+      const occupancy = locatePlayerInWorld(spawn.x, spawn.y, spawn.z);
+
+      assert.equal(
+        occupancy.insideBuilding,
+        false,
+        `${spec.districtId} exit spawn must not retain interior occupancy`,
+      );
+      assert.equal(
+        occupancy.districtId,
+        spec.districtId,
+        `${spec.districtId} exit spawn must resolve to its own civic plaza`,
+      );
+      assert.equal(occupancy.nearPlaza, true, `${spec.districtId} exit spawn must remain near its plaza`);
+
+      const dx = Math.abs(spawn.x - spec.worldCenterX);
+      const dz = Math.abs(spawn.z - spec.worldCenterZ);
+      const outsideX = Math.max(0, dx - spec.widthM * 0.5);
+      const outsideZ = Math.max(0, dz - spec.depthM * 0.5);
+      assert.ok(
+        Math.hypot(outsideX, outsideZ) >= 1.5,
+        `${spec.districtId} exit spawn must clear its shell by at least the minimum exit clearance`,
+      );
+    }
+  });
+
+
   it('validates zero duplicate IDs and strictly positive finite bounds across all world colliders', () => {
     const { physicsWorld } = buildMasterPhysicsWorld();
     const validation = validatePhysicsWorldColliders(physicsWorld.colliders);
