@@ -208,27 +208,43 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
           porticoWidth * 0.5 - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM
         );
         const plazaZ = CIVIC_PORTICO_GEOMETRY.depthM - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM;
-        const expected = civicPlazaLocalToWorldAABB(spec, {
-          id: `portico-pier-test-${sideLabel}`,
-          category: 'pillar',
-          role: 'solid',
-          plazaX,
-          plazaZ,
-          w: CIVIC_PORTICO_GEOMETRY.pierFootprintM,
-          d: CIVIC_PORTICO_GEOMETRY.pierFootprintM,
-          minY: 0,
-          maxY: porticoHeight + 0.08,
-        });
-        const actual = physicsWorld.colliders.find(
-          (collider) => collider.id === `${spec.districtId}:portico-pier:${sideLabel}`,
-        );
-        assert.ok(actual, `${spec.districtId} missing ${sideLabel} portico pier collider`);
-        for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const) {
-          assert.ok(
-            Math.abs(actual[key] - expected[key]) < 1e-6,
-            `${spec.districtId} ${sideLabel} portico ${key} mismatch: ${actual[key]} vs ${expected[key]}`,
+        const compareFootprint = (
+          id: string,
+          footprintM: number,
+          maxY: number,
+        ) => {
+          const expected = civicPlazaLocalToWorldAABB(spec, {
+            id: `portico-pier-test-${sideLabel}`,
+            category: 'pillar',
+            role: 'solid',
+            plazaX,
+            plazaZ,
+            w: footprintM,
+            d: footprintM,
+            minY: 0,
+            maxY,
+          });
+          const actual = physicsWorld.colliders.find(
+            (collider) => collider.id === id,
           );
-        }
+          assert.ok(actual, `${spec.districtId} missing collider ${id}`);
+          for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const) {
+            assert.ok(
+              Math.abs(actual[key] - expected[key]) < 1e-6,
+              `${spec.districtId} ${sideLabel} portico ${id} ${key} mismatch: ${actual[key]} vs ${expected[key]}`,
+            );
+          }
+        };
+        compareFootprint(
+          `${spec.districtId}:portico-pier:${sideLabel}`,
+          CIVIC_PORTICO_GEOMETRY.pierBodyFootprintM,
+          porticoHeight + 0.08,
+        );
+        compareFootprint(
+          `${spec.districtId}:portico-pier-base:${sideLabel}`,
+          CIVIC_PORTICO_GEOMETRY.pierBaseFootprintM,
+          CIVIC_PORTICO_GEOMETRY.pierBaseHeightM,
+        );
       }
     }
   });
