@@ -10,6 +10,9 @@ import type { EnvironmentIntelligenceState } from './nocturneLivingCity';
 
 export const AUDIO_PREFS_STORAGE_KEY = 'nocturne:audio:v1';
 
+/** Shared with the pure audio model; keeps the runtime mix at the tested target level. */
+export const AUDIO_MASTER_GAIN_SCALE = 0.34;
+
 export type NocturneAudioCue =
   | 'door'
   | 'elevator-call'
@@ -410,7 +413,7 @@ export class NocturneAudioEngine {
 
   private applyMaster(): void {
     if (!this.ctx || !this.masterGain) return;
-    const target = this.prefs.enabled ? this.prefs.masterVolume * 0.22 : 0;
+    const target = this.prefs.enabled ? this.prefs.masterVolume * AUDIO_MASTER_GAIN_SCALE : 0;
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.25);
   }
 
@@ -662,7 +665,7 @@ export class NocturneAudioEngine {
       enabled: this.prefs.enabled,
       contextState: this.ctx?.state ?? 'unavailable',
       masterVolume: this.prefs.masterVolume,
-      targetMasterGain: this.prefs.enabled ? this.prefs.masterVolume * 0.22 : 0,
+      targetMasterGain: this.prefs.enabled ? this.prefs.masterVolume * AUDIO_MASTER_GAIN_SCALE : 0,
     };
   }
 
