@@ -55,7 +55,7 @@ export interface SpatialHudSurfaceSpec {
 
 export interface OccluderBox {
   id: string;
-  kind: 'exterior' | 'partition' | 'slab' | 'pillar' | 'spandrel';
+  kind: 'exterior' | 'partition' | 'slab' | 'pillar' | 'spandrel' | 'ceiling';
   minX: number;
   maxX: number;
   minY: number;
