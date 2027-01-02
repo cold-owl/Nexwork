@@ -22,6 +22,7 @@ import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneA
 import { buildDistrictChoreographyPath } from './nocturneChoreography.ts';
 import { getMasterplanCenterWorld, getMasterplanDistrictById } from './nocturneMasterplan.ts';
 import { getTrimmedRoadSegments } from './worldCollisionRegistry.ts';
+import { createInitialPlayerState, stepPlayerPhysics } from './nocturnePhysics.ts';
 
 function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
@@ -727,6 +728,51 @@ test('elevated district bridge visuals, deck support, sidewalks and ramps share 
     BRIDGE_DECK_STANDARD.deckGroupY -
     BRIDGE_DECK_STANDARD.medianStripeHeightM * 0.5;
   assert.ok(Math.abs(medianStripeBottom - BRIDGE_DECK_STANDARD.deckTopY) < 1e-9);
+});
+
+test('walking and hover vehicles can climb an inter-district bridge ramp onto its supported deck', () => {
+  const { physicsWorld } = buildMasterPhysicsWorld();
+  const bridge = getTrimmedRoadSegments().find((tr) => tr.seg.kind === 'bridge');
+  assert.ok(bridge, 'Expected at least one elevated inter-district bridge');
+  const tr = bridge!;
+  const angle = tr.angle;
+  const ramp = computeBridgeRampTransform(tr.length, -1);
+  const mx = (tr.sx + tr.ex) * 0.5;
+  const mz = (tr.sz + tr.ez) * 0.5;
+  const rampCenterX = mx + Math.sin(angle) * ramp.localZ;
+  const rampCenterZ = mz + Math.cos(angle) * ramp.localZ;
+  // Start just outside the ground end of the ramp and move up its local +Z axis.
+  const startLocalZ = -BRIDGE_DECK_STANDARD.rampLengthM * 0.5 - 0.25;
+  const startX = rampCenterX + Math.sin(angle) * startLocalZ;
+  const startZ = rampCenterZ + Math.cos(angle) * startLocalZ;
+
+  const traverse = (vehicleMode: boolean) => {
+    let state = createInitialPlayerState(startX, 0, startZ, angle);
+    const frameCount = vehicleMode ? 120 : 720;
+    for (let i = 0; i < frameCount; i++) {
+      state = stepPlayerPhysics(
+        state,
+        { moveX: 0, moveZ: 1, run: true, vehicleMode },
+        physicsWorld,
+        1 / 60,
+      );
+    }
+    return state;
+  };
+
+  const walker = traverse(false);
+  assert.equal(walker.grounded, true, 'Walker must remain grounded while climbing the ramp');
+  assert.ok(
+    walker.y >= BRIDGE_DECK_STANDARD.deckTopY - 0.18,
+    `Walker failed to reach the elevated bridge deck: y=${walker.y}`,
+  );
+
+  const vehicle = traverse(true);
+  assert.equal(vehicle.grounded, true, 'Hover vehicle must remain supported while climbing the ramp');
+  assert.ok(
+    vehicle.y >= BRIDGE_DECK_STANDARD.deckTopY - 0.18,
+    `Hover vehicle failed to reach the elevated bridge deck: y=${vehicle.y}`,
+  );
 });
 
 test('physics world colliders remain unique with positive finite bounds across all 9 districts', () => {
