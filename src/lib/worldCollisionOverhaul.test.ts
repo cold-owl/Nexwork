@@ -27,6 +27,7 @@ import {
   UNDERGROUND_PORTAL_HEADHOUSES,
   getMasterplanLayout,
   getTreeTrunkCollisionRadius,
+  isPointInsidePrecomputedOBB,
   validateWorldPlacement,
 } from './worldCollisionRegistry';
 import { civicPlazaLocalToWorld } from './worldGeometryManifest';
@@ -52,6 +53,32 @@ function walkIntoPoint(
 }
 
 describe('Complete World Collision Overhaul', () => {
+  it('keeps the padded broadphase conservative for diagonal corners of rotated building and hub-pylon OBBs', () => {
+    const c = Math.SQRT1_2;
+    const obb = {
+      id: 'rotated-clearance-regression',
+      x: 0,
+      z: 0,
+      cosR: c,
+      sinR: c,
+      halfW: 10,
+      halfD: 1,
+      boundHalfX: c * 11,
+      boundHalfZ: c * 11,
+    };
+
+    // This point is inside the expanded local box (x=13.8, z=4.9),
+    // but outside the old under-sized world AABB broadphase.
+    const expandedX = (13.8 + 4.9) * c;
+    const expandedZ = (-13.8 + 4.9) * c;
+    assert.equal(isPointInsidePrecomputedOBB(expandedX, expandedZ, obb, 4), true);
+
+    // A point just beyond the padded local width is still rejected.
+    const outsideX = 14.1 * c;
+    const outsideZ = -14.1 * c;
+    assert.equal(isPointInsidePrecomputedOBB(outsideX, outsideZ, obb, 4), false);
+  });
+
   it('passes automatic placement validation with zero errors across the full 6km x 6km masterplan', () => {
     const { physicsWorld, interactables } = buildMasterPhysicsWorld();
     appendTransitPhysics(physicsWorld, interactables);

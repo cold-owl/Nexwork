@@ -427,7 +427,7 @@ export function getTrimmedRoadSegments(
   return out;
 }
 
-interface PrecomputedOBB {
+export interface PrecomputedOBB {
   id: string;
   x: number;
   z: number;
@@ -638,19 +638,26 @@ function buildPlacementContext(
   };
 }
 
-function pointInPrecomputedOBB(
+export function isPointInsidePrecomputedOBB(
   px: number,
   pz: number,
   obb: PrecomputedOBB,
   padM: number,
 ): boolean {
   const dx = px - obb.x;
-  if (Math.abs(dx) >= obb.boundHalfX + padM) return false;
   const dz = pz - obb.z;
-  if (Math.abs(dz) >= obb.boundHalfZ + padM) return false;
+  const pad = Math.max(0, Number.isFinite(padM) ? padM : 0);
+
+  // The broadphase AABB must contain the *expanded rotated box*, not merely
+  // add the local-space pad directly to its unexpanded world-space extents.
+  // A local pad projects to pad * (|cos| + |sin|) on both world axes.
+  const projectedPad = pad * (Math.abs(obb.cosR) + Math.abs(obb.sinR));
+  if (Math.abs(dx) >= obb.boundHalfX + projectedPad) return false;
+  if (Math.abs(dz) >= obb.boundHalfZ + projectedPad) return false;
+
   const localX = dx * obb.cosR - dz * obb.sinR;
   const localZ = dx * obb.sinR + dz * obb.cosR;
-  return Math.abs(localX) < obb.halfW + padM && Math.abs(localZ) < obb.halfD + padM;
+  return Math.abs(localX) < obb.halfW + pad && Math.abs(localZ) < obb.halfD + pad;
 }
 
 /**
@@ -785,7 +792,7 @@ function checkObstacleExclusion(
   const blockPad = radiusM + (kind === 'tree' ? 2.5 : 1.0);
   for (let i = 0; i < ctx.precomputedUrbanBlocks.length; i++) {
     const blk = ctx.precomputedUrbanBlocks[i];
-    if (pointInPrecomputedOBB(x, z, blk, blockPad)) {
+    if (isPointInsidePrecomputedOBB(x, z, blk, blockPad)) {
       return blk.id;
     }
   }
@@ -810,7 +817,7 @@ function checkObstacleExclusion(
   const pylonPad = radiusM + 1.5;
   for (let i = 0; i < ctx.precomputedHubPylons.length; i++) {
     const py = ctx.precomputedHubPylons[i];
-    if (pointInPrecomputedOBB(x, z, py, pylonPad)) {
+    if (isPointInsidePrecomputedOBB(x, z, py, pylonPad)) {
       return py.id;
     }
   }

@@ -3453,10 +3453,10 @@ vec3 outgoingLight = vec3( noxGraphiteLuminance );`,
     // time-of-day preset. The violet palette remains on sky, glass and sparse inlays.
     const graphiteGroundProfile =
       mode === 'day'
-        ? { matte: 0x343434, satin: 0x1b1b1b, edge: 0x292929, reflection: 0.16 }
+        ? { matte: 0x343434, satin: 0x1b1b1b, edge: 0x292929, reflection: 0.42 }
         : mode === 'evening'
-          ? { matte: 0x252525, satin: 0x151515, edge: 0x202020, reflection: 0.12 }
-          : { matte: 0x191919, satin: 0x101010, edge: 0x171717, reflection: 0.08 };
+          ? { matte: 0x252525, satin: 0x151515, edge: 0x202020, reflection: 0.42 }
+          : { matte: 0x191919, satin: 0x101010, edge: 0x171717, reflection: 0.44 };
     obsidianMatte.color.setHex(graphiteGroundProfile.matte);
     obsidianMatte.metalness = 0.0;
     obsidianMatte.envMapIntensity = 0.0;
