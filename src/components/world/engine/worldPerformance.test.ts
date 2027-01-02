@@ -20,6 +20,7 @@ import {
 } from './renderProfile.ts';
 import {
   FIXED_PHYSICS_DT_SEC,
+  createGpuFencePacer,
   FixedStepAccumulator,
   FrameIntervalRingBuffer,
   shouldSuppressWorldLoop,
@@ -320,6 +321,102 @@ describe('remote avatar idle render throttling', () => {
       nowMs: now0 + REMOTE_AVATAR_IDLE_RENDER_INTERVAL_MS + 16,
     });
     assert.equal(r4.needsRender, true);
+  });
+});
+
+describe('GPU fence frame pacing', () => {
+  it('releases an old pending fence when its continuation is replaced', () => {
+    const root = globalThis as unknown as Record<string, unknown>;
+    const previousWindow = root.window;
+    const previousRaf = root.requestAnimationFrame;
+    const previousCancelRaf = root.cancelAnimationFrame;
+    const previousWebGl2 = root.WebGL2RenderingContext;
+
+    let nextTimerId = 1;
+    let nextRafId = 1;
+    const timers = new Map<number, () => void>();
+    const rafs = new Map<number, FrameRequestCallback>();
+    class MockWebGL2Context {
+      readonly SYNC_GPU_COMMANDS_COMPLETE = 0x9117;
+      readonly SYNC_STATUS = 0x9114;
+      readonly SIGNALED = 0x9119;
+      readonly TIMEOUT_EXPIRED = 0x911b;
+      readonly deleted: WebGLSync[] = [];
+      fenceSync(): WebGLSync { return {} as WebGLSync; }
+      flush(): void {}
+      getSyncParameter(): number { return this.TIMEOUT_EXPIRED; }
+      deleteSync(sync: WebGLSync): void { this.deleted.push(sync); }
+    }
+
+    const mockWindow = {
+      setTimeout(callback: () => void) {
+        const id = nextTimerId++;
+        timers.set(id, callback);
+        return id;
+      },
+      clearTimeout(id: number) {
+        timers.delete(id);
+      },
+    };
+
+    try {
+      Object.defineProperty(root, 'window', { configurable: true, writable: true, value: mockWindow });
+      Object.defineProperty(root, 'WebGL2RenderingContext', {
+        configurable: true,
+        writable: true,
+        value: MockWebGL2Context,
+      });
+      Object.defineProperty(root, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: (callback: FrameRequestCallback) => {
+          const id = nextRafId++;
+          rafs.set(id, callback);
+          return id;
+        },
+      });
+      Object.defineProperty(root, 'cancelAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: (id: number) => rafs.delete(id),
+      });
+
+      const gl = new MockWebGL2Context();
+      const pacer = createGpuFencePacer({
+        gl: gl as unknown as WebGL2RenderingContext,
+        isSoftwareGl: true,
+        isDisposed: () => false,
+        isContextLost: () => false,
+        isDocumentHidden: () => false,
+      });
+
+      pacer.afterDraw(() => {});
+      assert.equal(pacer.getDiagnostics().pendingFences, 1);
+      assert.equal(timers.size, 1);
+
+      // A replacement cancels the old poll, so the old fence must be explicitly
+      // released before a new continuation is installed.
+      pacer.afterDraw(() => {});
+      assert.equal(gl.deleted.length, 1);
+      assert.equal(pacer.getDiagnostics().pendingFences, 1);
+      assert.equal(timers.size, 1);
+
+      pacer.clearScheduled();
+      pacer.flushAllFences();
+      assert.equal(pacer.getDiagnostics().pendingFences, 0);
+      assert.equal(gl.deleted.length, 2);
+      assert.equal(rafs.size, 0);
+    } finally {
+      for (const [key, value] of [
+        ['window', previousWindow],
+        ['requestAnimationFrame', previousRaf],
+        ['cancelAnimationFrame', previousCancelRaf],
+        ['WebGL2RenderingContext', previousWebGl2],
+      ] as const) {
+        if (value === undefined) delete root[key];
+        else Object.defineProperty(root, key, { configurable: true, writable: true, value });
+      }
+    }
   });
 });
 
