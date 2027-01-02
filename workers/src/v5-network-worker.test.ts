@@ -571,6 +571,38 @@ test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discover
       'the Space owner must see their own upcoming private events',
     );
 
+    // Concurrent RSVPs must not overbook the final event seat.
+    const capacityEventRes = await call(env, '/api/network/events', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        title: 'Limited Capacity Workshop',
+        description: 'Only two going registrations are allowed, including the host.',
+        eventType: 'workshop',
+        startsAt: new Date(Date.now() + 345_600_000).toISOString(),
+        maxAttendees: 2,
+      },
+    });
+    assert.equal(capacityEventRes.status, 201);
+    const capacityEventId = String((capacityEventRes.json.event as { id: string }).id);
+    const lastSeatAttempts = await Promise.all([
+      call(env, `/api/network/events/${capacityEventId}/register`, {
+        method: 'POST',
+        token: bob.token,
+        body: { status: 'going' },
+      }),
+      call(env, `/api/network/events/${capacityEventId}/register`, {
+        method: 'POST',
+        token: eve.token,
+        body: { status: 'going' },
+      }),
+    ]);
+    assert.deepEqual(lastSeatAttempts.map((attempt) => attempt.status).sort(), [200, 409]);
+    const goingCount = db.raw.prepare(
+      "SELECT COUNT(*) AS cnt FROM network_event_registrations WHERE event_id = ? AND status = 'going'",
+    ).get(capacityEventId) as { cnt: number };
+    assert.equal(goingCount.cnt, 2, 'the host and exactly one additional attendee occupy the two seats');
+
     // 9. Safety report submission & moderator resolution
     const rep = await call(env, '/api/network/reports', {
       method: 'POST',
