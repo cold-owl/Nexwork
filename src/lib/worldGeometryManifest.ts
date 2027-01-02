@@ -234,6 +234,21 @@ export function classifyColliderRole(category: ColliderCategory): GeometrySurfac
 }
 
 /**
+ * Canonical portico dimensions shared by the Three.js builder and world physics.
+ * Any change here updates both the visible structure and its collision footprint.
+ */
+export const CIVIC_PORTICO_GEOMETRY = Object.freeze({
+  depthM: 9.5,
+  widthBeyondDoorM: 10.5,
+  heightBeyondDoorM: 3.4,
+  pierInsetFromOuterEdgeM: 1.1,
+  pierFootprintM: 2.24,
+  bollardDoorClearanceM: 2.05,
+  bollardForwardOffsetM: 5.6,
+  bollardCollisionRadiusM: 0.23,
+});
+
+/**
  * Shared layout dimensions for ALL 9 megabuilding civic arrival plazas.
  * Central promenade (`|plazaX| < 7.25`) stays strictly unobstructed so every
  * building spawn walks cleanly straight into its automatic portal doors.
