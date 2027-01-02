@@ -786,6 +786,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     { id: `${t.districtId}:ceiling:roof:s`, x: 0, y: roofCenterY, z: skylightD * 0.5 + sideRoofD * 0.5, w: w + 4.4, h: roofThicknessM, d: sideRoofD + 1.2, kind: 'ceiling' },
     { id: `${t.districtId}:ceiling:roof:w`, x: -(skylightW * 0.5 + sideRoofW * 0.5), y: roofCenterY, z: 0, w: sideRoofW + 1.2, h: roofThicknessM, d: skylightD, kind: 'ceiling' },
     { id: `${t.districtId}:ceiling:roof:e`, x: skylightW * 0.5 + sideRoofW * 0.5, y: roofCenterY, z: 0, w: sideRoofW + 1.2, h: roofThicknessM, d: skylightD, kind: 'ceiling' },
+    { id: `${t.districtId}:ceiling:skylight`, x: 0, y: shellH + 1.2, z: 0, w: skylightW, h: 0.25, d: skylightD, kind: 'ceiling', glazed: true },
   );
 
   // 4. Ground-atrium side directory boards now have real supporting wall panels.
