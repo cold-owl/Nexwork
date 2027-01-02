@@ -7,6 +7,7 @@ import {
   computeRetryDelayMs,
   fetchWithRetryPolicy,
   isPrivateOrBlockedHost,
+  MAX_AI_RESPONSE_BYTES,
   mapHttpStatusToAiError,
   resolveAiProviderConfig,
   toPublicAiDiagnostics,
@@ -108,6 +109,44 @@ test('fetchWithRetryPolicy enforces redirect: manual and rejects 3xx responses w
     /redirect/i,
   );
   assert.equal(capturedRedirect, 'manual');
+  assert.equal(calls, 1);
+});
+
+test('fetchWithRetryPolicy keeps the timeout active while reading the response body', async () => {
+  await assert.rejects(
+    fetchWithRetryPolicy(
+      'https://api.openai.com/v1/chat/completions',
+      { method: 'POST' },
+      {
+        timeoutMs: 1000,
+        policy: { maxRetries: 0, baseDelayMs: 1, maxDelayMs: 5, retryableStatuses: [502, 503] },
+        fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
+          start() {
+            // Response headers arrive immediately, but the body never completes.
+          },
+        }), { status: 200 }),
+      },
+    ),
+    (error: unknown) => error instanceof Error && error.name === 'AbortError',
+  );
+});
+
+test('fetchWithRetryPolicy rejects oversized upstream response bodies without retrying', async () => {
+  let calls = 0;
+  await assert.rejects(
+    fetchWithRetryPolicy(
+      'https://api.openai.com/v1/chat/completions',
+      { method: 'POST' },
+      {
+        policy: { maxRetries: 2, baseDelayMs: 1, maxDelayMs: 5, retryableStatuses: [502, 503] },
+        fetchImpl: async () => {
+          calls += 1;
+          return new Response('x'.repeat(MAX_AI_RESPONSE_BYTES + 1), { status: 200 });
+        },
+      },
+    ),
+    (error: unknown) => error instanceof Error && error.name === 'ResponseBodyTooLargeError',
+  );
   assert.equal(calls, 1);
 });
 
