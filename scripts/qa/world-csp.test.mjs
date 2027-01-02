@@ -9,6 +9,7 @@ const sandboxPolicy = headers.split('/academy-sandbox.html')[1] ?? '';
 
 test('main app CSP permits local and Blob-backed Three.js decoder workers without unsafe-eval', () => {
   assert.match(mainPolicy, /worker-src\s+'self'\s+blob:/i);
+  assert.match(mainPolicy, /connect-src\s+'self'\s+wss:\/\/draftwork-api\.saikiadhrishit\.workers\.dev/i);
   assert.match(mainPolicy, /script-src\s+'self'\s+'wasm-unsafe-eval'/i);
   assert.doesNotMatch(mainPolicy, /script-src[^\n]*'unsafe-eval'/i);
 });
