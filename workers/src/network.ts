@@ -2274,6 +2274,9 @@ async function handleNetworkRouteInner(
       .bind(dmMsgMatch[0])
       .first<DmMessageRow>();
     if (!msg) return jsonResponse({ error: 'Message not found.' }, 404, request, env, { noStore: true });
+    if (!(await canAccessProjectConversation(db, msg.conversation_id, auth.user.id))) {
+      return jsonResponse({ error: 'You must remain an active project member to access this conversation.' }, 403, request, env, { noStore: true });
+    }
     if (msg.sender_id !== auth.user.id) {
       return jsonResponse({ error: 'Only the sender can edit this message.' }, 403, request, env, { noStore: true });
     }
@@ -2315,6 +2318,9 @@ async function handleNetworkRouteInner(
       .bind(dmMsgMatch[0])
       .first<DmMessageRow>();
     if (!msg) return jsonResponse({ error: 'Message not found.' }, 404, request, env, { noStore: true });
+    if (!(await canAccessProjectConversation(db, msg.conversation_id, auth.user.id))) {
+      return jsonResponse({ error: 'You must remain an active project member to access this conversation.' }, 403, request, env, { noStore: true });
+    }
     if (msg.sender_id !== auth.user.id && auth.user.platform_role !== 'admin' && auth.user.platform_role !== 'moderator') {
       return jsonResponse({ error: 'Not allowed to delete this message.' }, 403, request, env, { noStore: true });
     }
@@ -2339,6 +2345,9 @@ async function handleNetworkRouteInner(
       .bind(msg.conversation_id, auth.user.id)
       .first();
     if (!part) return jsonResponse({ error: 'Not a participant in this conversation.' }, 403, request, env, { noStore: true });
+    if (!(await canAccessProjectConversation(db, msg.conversation_id, auth.user.id))) {
+      return jsonResponse({ error: 'You must remain an active project member to access this conversation.' }, 403, request, env, { noStore: true });
+    }
     const body = await readJsonBody<{ emoji?: string }>(request);
     if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
     const emoji = typeof body.data.emoji === 'string' ? body.data.emoji.trim().slice(0, 8) : '';
@@ -2376,6 +2385,9 @@ async function handleNetworkRouteInner(
       .bind(msg.conversation_id, auth.user.id)
       .first();
     if (!part) return jsonResponse({ error: 'Not a participant in this conversation.' }, 403, request, env, { noStore: true });
+    if (!(await canAccessProjectConversation(db, msg.conversation_id, auth.user.id))) {
+      return jsonResponse({ error: 'You must remain an active project member to access this conversation.' }, 403, request, env, { noStore: true });
+    }
     const nextPinned = msg.is_pinned === 1 ? 0 : 1;
     await db.prepare('UPDATE dm_messages SET is_pinned = ? WHERE id = ?').bind(nextPinned, msg.id).run();
     return jsonResponse({ isPinned: nextPinned === 1 }, 200, request, env, { noStore: true });
