@@ -56,7 +56,7 @@ function extractAppRoutePatterns(): string[] {
 describe('Phase 4 — Universal Route & Room Integration', () => {
   it('1. enumerates and classifies 100% of real <Route> declarations in src/App.tsx', () => {
     const appRoutes = extractAppRoutePatterns();
-    assert.equal(appRoutes.length, 52, `Expected 52 active <Route> declarations in App.tsx, found ${appRoutes.length}`);
+    assert.equal(appRoutes.length, 53, `Expected 53 active <Route> declarations in App.tsx, found ${appRoutes.length}`);
 
     const manifestPatterns = new Set(ROUTE_COVERAGE_MANIFEST.map((e) => e.pattern));
     const missingFromManifest = appRoutes.filter((p) => !manifestPatterns.has(p));
@@ -69,8 +69,8 @@ describe('Phase 4 — Universal Route & Room Integration', () => {
     assert.deepEqual(staleInManifest, [], `Stale manifest routes not in App.tsx: ${staleInManifest.join(', ')}`);
 
     const report = computeRouteCoverageReport();
-    assert.equal(report.activeRouteCount, 52);
-    assert.equal(report.spatiallyMappedCount, 46);
+    assert.equal(report.activeRouteCount, 53);
+    assert.equal(report.spatiallyMappedCount, 47);
     assert.equal(report.authRouteCount, 5);
     assert.equal(report.fallbackRouteCount, 1);
     assert.equal(report.unmappedRouteCount, 1);
