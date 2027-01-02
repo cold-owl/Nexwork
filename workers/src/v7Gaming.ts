@@ -967,89 +967,105 @@ export async function handleV7GamingWorkerRoute(
           : rawScope === 'overall' || rawScope === 'season' || validTracks.has(rawScope)
             ? rawScope
             : 'season';
-      // Derive leaderboards strictly from accepted solo & team submissions joined with missions.
-      const [acceptedSubsRes, teamMembersRes, usersRes] = await Promise.all([
-        env.DB.prepare(
-          `SELECT s.id AS submission_id, s.user_id, s.team_id, s.mission_id, m.title, m.track,
-                  m.season_id, m.points_reward, s.reviewed_at, s.created_at
+
+      // Aggregate verified XP in D1 before transferring results to the Worker.
+      // The LEFT JOIN preserves the existing rule: team submissions credit every
+      // current team member; an empty/missing team falls back to the submitter.
+      // The database returns only the top 50 ranked users, not every submission,
+      // team membership, and user in the installation.
+      const scopePredicate =
+        effectiveScope === 'overall'
+          ? '1 = 1'
+          : effectiveScope === 'season'
+            ? 'm.season_id = ?'
+            : 'm.track = ?';
+      const scopeParams =
+        effectiveScope === 'overall'
+          ? []
+          : effectiveScope === 'season'
+            ? [GAMING_SEPARATION_INVARIANTS.currentSeasonId]
+            : [effectiveScope];
+      const leaderboardRes = await env.DB.prepare(
+        `WITH eligible AS (
+           SELECT
+             s.id AS submission_id,
+             COALESCE(tm.user_id, s.user_id) AS recipient_user_id,
+             m.points_reward AS points_reward,
+             CASE WHEN ${scopePredicate} THEN 1 ELSE 0 END AS in_scope
            FROM gaming_submissions s
            JOIN gaming_missions m ON m.id = s.mission_id
-           WHERE s.status = 'accepted'`,
-        ).all<DerivedGamingSubmissionRow & { team_id: string | null }>(),
-        env.DB.prepare(`SELECT team_id, user_id FROM gaming_mission_team_members`).all<{ team_id: string; user_id: string }>(),
-        env.DB.prepare(`SELECT id, username, display_name FROM users`).all<{ id: string; username: string; display_name: string }>(),
-      ]);
-      const membersByTeam = new Map<string, string[]>();
-      for (const tm of teamMembersRes.results ?? []) {
-        const list = membersByTeam.get(tm.team_id) ?? [];
-        list.push(tm.user_id);
-        membersByTeam.set(tm.team_id, list);
-      }
-      const userMap = new Map((usersRes.results ?? []).map((u) => [u.id, u]));
-      const byUser = new Map<string, { scopedPoints: number; totalPoints: number; submissionIds: Set<string> }>();
-      for (const s of acceptedSubsRes.results ?? []) {
-        const recipients =
-          s.team_id && (membersByTeam.get(s.team_id)?.length ?? 0) > 0
-            ? Array.from(new Set(membersByTeam.get(s.team_id)!))
-            : [s.user_id];
-        const matchesScope =
-          effectiveScope === 'overall' ||
-          (effectiveScope === 'season' && s.season_id === GAMING_SEPARATION_INVARIANTS.currentSeasonId) ||
-          (validTracks.has(effectiveScope) && s.track === effectiveScope);
-        const pts = Number(s.points_reward ?? 0);
-        for (const uid of recipients) {
-          const agg = byUser.get(uid) ?? { scopedPoints: 0, totalPoints: 0, submissionIds: new Set<string>() };
-          agg.totalPoints += pts;
-          if (matchesScope) {
-            agg.scopedPoints += pts;
-            agg.submissionIds.add(s.submission_id);
-          }
-          byUser.set(uid, agg);
-        }
-      }
-      const sorted = Array.from(byUser.entries())
-        .filter(([, agg]) => agg.scopedPoints > 0)
-        .map(([uid, agg]) => {
-          const u = userMap.get(uid);
-          const displayName = u?.display_name ?? 'Member';
-          const username = u?.username ?? uid;
-          const progression = computePlayerProgression([
-            {
-              id: 'lb-total',
-              userId: uid,
-              delta: agg.totalPoints,
-              track: 'engineering',
-              seasonId: GAMING_SEPARATION_INVARIANTS.currentSeasonId,
-              missionId: '',
-              submissionId: '',
-              reason: '',
-              idempotencyKey: `lb:${uid}`,
-              createdAt: '',
-            },
-          ]);
-          return {
-            userId: uid,
-            username,
-            displayName,
-            scopedPoints: agg.scopedPoints,
-            totalPoints: agg.totalPoints,
-            points: agg.scopedPoints,
-            level: progression.level,
-            levelTitle: progression.levelTitle,
-            completedMissions: agg.submissionIds.size,
-            isSample: false,
-          };
-        })
-        .sort((a, b) => b.scopedPoints - a.scopedPoints || a.displayName.localeCompare(b.displayName))
-        .slice(0, 50)
-        .map((row, i) => ({ rank: i + 1, ...row }));
+           LEFT JOIN gaming_mission_team_members tm ON tm.team_id = s.team_id
+           WHERE s.status = 'accepted'
+         ),
+         aggregated AS (
+           SELECT
+             recipient_user_id,
+             SUM(points_reward) AS total_points,
+             SUM(CASE WHEN in_scope = 1 THEN points_reward ELSE 0 END) AS scoped_points,
+             COUNT(DISTINCT CASE WHEN in_scope = 1 THEN submission_id END) AS completed_missions
+           FROM eligible
+           GROUP BY recipient_user_id
+           HAVING SUM(CASE WHEN in_scope = 1 THEN points_reward ELSE 0 END) > 0
+         )
+         SELECT
+           a.recipient_user_id AS user_id,
+           u.username,
+           u.display_name,
+           a.total_points,
+           a.scoped_points,
+           a.completed_missions
+         FROM aggregated a
+         LEFT JOIN users u ON u.id = a.recipient_user_id
+         ORDER BY a.scoped_points DESC, COALESCE(u.display_name, 'Member') ASC
+         LIMIT 50`,
+      ).bind(...scopeParams).all<{
+        user_id: string;
+        username: string | null;
+        display_name: string | null;
+        total_points: number;
+        scoped_points: number;
+        completed_missions: number;
+      }>();
+
+      const entries = (leaderboardRes.results ?? []).map((row, i) => {
+        const totalPoints = Number(row.total_points ?? 0);
+        const scopedPoints = Number(row.scoped_points ?? 0);
+        const progression = computePlayerProgression([
+          {
+            id: 'lb-total',
+            userId: row.user_id,
+            delta: totalPoints,
+            track: 'engineering',
+            seasonId: GAMING_SEPARATION_INVARIANTS.currentSeasonId,
+            missionId: '',
+            submissionId: '',
+            reason: '',
+            idempotencyKey: `lb:${row.user_id}`,
+            createdAt: '',
+          },
+        ]);
+        return {
+          rank: i + 1,
+          userId: row.user_id,
+          username: row.username ?? row.user_id,
+          displayName: row.display_name ?? 'Member',
+          scopedPoints,
+          totalPoints,
+          points: scopedPoints,
+          level: progression.level,
+          levelTitle: progression.levelTitle,
+          completedMissions: Number(row.completed_missions ?? 0),
+          isSample: false,
+        };
+      });
+
       return jsonResponse(
         {
           scope: effectiveScope,
           track: validTracks.has(effectiveScope) ? effectiveScope : rawTrack || null,
           seasonId: GAMING_SEPARATION_INVARIANTS.currentSeasonId,
           seasonLabel: GAMING_SEPARATION_INVARIANTS.currentSeasonLabel,
-          entries: sorted,
+          entries,
           note: 'Contextual leaderboards reflect verified Gaming XP from accepted mission submissions only — never Draftwork Points (DP), popularity, or Professional Reputation.',
         },
         200,
