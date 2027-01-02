@@ -423,6 +423,90 @@ test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discover
     });
     assert.equal(cancelEv.status, 200);
 
+    // 8b. Private Space events must not leak through public feeds, RSVP, or dashboards.
+    const privateSpaceRes = await call(env, '/api/network/spaces', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        name: 'Private Systems Room',
+        description: 'Members-only event space.',
+        visibility: 'private',
+        spaceType: 'technology',
+      },
+    });
+    assert.equal(privateSpaceRes.status, 201);
+    const privateSpace = privateSpaceRes.json.space as { id: string; slug: string };
+    const privateSpaceDetail = await call(env, `/api/network/spaces/${privateSpace.slug}`, {
+      token: alice.token,
+    });
+    assert.equal(privateSpaceDetail.status, 200);
+    const privateChannelId = String(
+      (privateSpaceDetail.json.channels as Array<{ id: string }>)[0].id,
+    );
+
+    const privateEventRes = await call(env, '/api/network/events', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        title: 'Private Architecture Review',
+        description: 'This meeting is only for members.',
+        eventType: 'workshop',
+        startsAt: new Date(Date.now() + 172_800_000).toISOString(),
+        spaceId: privateSpace.id,
+        channelId: privateChannelId,
+        meetingUrl: 'https://meet.example.test/private-architecture-review',
+      },
+    });
+    assert.equal(privateEventRes.status, 201);
+    const privateEventId = String((privateEventRes.json.event as { id: string }).id);
+
+    const evePublicEvents = await call(env, '/api/network/events', { token: eve.token });
+    assert.equal(
+      (evePublicEvents.json.events as Array<{ id: string }>).some((event) => event.id === privateEventId),
+      false,
+      'non-members must not receive private event details or meeting URLs',
+    );
+    const aliceMemberEvents = await call(env, '/api/network/events', { token: alice.token });
+    assert.equal(
+      (aliceMemberEvents.json.events as Array<{ id: string }>).some((event) => event.id === privateEventId),
+      true,
+      'active Space members must retain access to their private events',
+    );
+
+    const evePrivateRsvp = await call(env, `/api/network/events/${privateEventId}/register`, {
+      method: 'POST',
+      token: eve.token,
+      body: { status: 'going' },
+    });
+    assert.equal(evePrivateRsvp.status, 404);
+
+    const evePrivateEventCreate = await call(env, '/api/network/events', {
+      method: 'POST',
+      token: eve.token,
+      body: {
+        title: 'Unauthorized Private Event',
+        description: 'Should not be attached to a private Space.',
+        startsAt: new Date(Date.now() + 259_200_000).toISOString(),
+        spaceId: privateSpace.id,
+      },
+    });
+    assert.equal(evePrivateEventCreate.status, 403);
+
+    const eveDashboard = await call(env, '/api/network/dashboard', { token: eve.token });
+    assert.equal(eveDashboard.status, 200);
+    assert.equal(
+      (eveDashboard.json.upcomingEvents as Array<{ id: string }>).some((event) => event.id === privateEventId),
+      false,
+      'private Space events must not appear in another account dashboard',
+    );
+    const aliceDashboard = await call(env, '/api/network/dashboard', { token: alice.token });
+    assert.equal(aliceDashboard.status, 200);
+    assert.equal(
+      (aliceDashboard.json.upcomingEvents as Array<{ id: string }>).some((event) => event.id === privateEventId),
+      true,
+      'the Space owner must see their own upcoming private events',
+    );
+
     // 9. Safety report submission & moderator resolution
     const rep = await call(env, '/api/network/reports', {
       method: 'POST',
