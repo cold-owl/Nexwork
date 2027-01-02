@@ -23,11 +23,26 @@ test('decorative pedestrians stay on protected walk lanes outside promenade and 
       Math.abs(laneX) < Math.abs(nearestPool.plazaX) - nearestPool.curbW / 2 - 0.5,
       'lane must remain outside the reflecting-pool curb',
     );
+    // The walkers must not overlap the bollards that flank the promenade.
+    const bollardCenter = Math.min(...[-1, 1].map((side) =>
+      Math.abs(laneX - side * CIVIC_PLAZA_LAYOUT.pathBollards.offsetX),
+    ));
+    const pedestrianRadiusM = 0.2;
+    const bollardRadiusM = CIVIC_PLAZA_LAYOUT.pathBollards.radiusM;
+    assert.ok(
+      bollardCenter > pedestrianRadiusM + bollardRadiusM + 0.1,
+      'pedestrian lane must clear the complete bollard footprint with a visible margin',
+    );
+
     const nearestBench = benches.reduce((nearest, bench) =>
       Math.abs(bench.plazaX - laneX) < Math.abs(nearest.plazaX - laneX) ? bench : nearest,
     );
     const benchEdge = Math.abs(nearestBench.plazaX) - nearestBench.w / 2;
     assert.ok(benchEdge - Math.abs(laneX) > 0.6, 'lane must retain body clearance from benches');
+    assert.ok(
+      Math.abs(nearestBench.plazaX) + nearestBench.w / 2 < Math.min(...pools.map((pool) => Math.abs(pool.plazaX) - pool.curbW / 2)) - 0.2,
+      'promenade benches must not intrude into reflecting-pool curbs',
+    );
   }
 
   for (const building of MEGABUILDING_SPECS) {
