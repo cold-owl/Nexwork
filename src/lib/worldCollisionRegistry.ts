@@ -1097,7 +1097,10 @@ export function generateMasterplanLayout(seed: number = WORLD_MASTERPLAN_SEED): 
   for (const tr of trimmedRoads) {
     const nx = Math.cos(tr.angle);
     const nz = -Math.sin(tr.angle);
-    const steps = Math.max(2, Math.floor(tr.length / 68));
+    // Keep a predictable maximum spacing after bridge approach trimming.
+    // Floor-based 68m sampling could nearly double the actual interval on
+    // shorter segments and leave the bridge approach lighting sparse.
+    const steps = Math.max(2, Math.ceil(tr.length / 60));
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       const px = tr.sx + (tr.ex - tr.sx) * t;
