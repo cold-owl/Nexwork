@@ -28,13 +28,21 @@ export function buildWorldEnvTarget(
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   const disposables: Array<{ dispose: () => void }> = [];
+  const trackedGeometries = new Set<THREE.BufferGeometry>();
+  const trackedMaterials = new Set<THREE.Material>();
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-    disposables.push(g);
+    if (!trackedGeometries.has(g)) {
+      trackedGeometries.add(g);
+      disposables.push(g);
+    }
     return g;
   };
   const trackMat = <T extends THREE.Material>(m: T): T => {
-    disposables.push(m);
+    if (!trackedMaterials.has(m)) {
+      trackedMaterials.add(m);
+      disposables.push(m);
+    }
     return m;
   };
 
@@ -42,6 +50,14 @@ export function buildWorldEnvTarget(
     // Keep a faint studio base so deep underside bevels never clip to pure black
     const room = new RoomEnvironment();
     envScene.add(room);
+    // RoomEnvironment owns source meshes that are only needed while baking the
+    // PMREM. Register their resources so repeated context restores do not leak.
+    room.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      trackGeo(object.geometry);
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) trackMat(material);
+    });
     envScene.background = new THREE.Color(
       tod === 'day' ? 0x6ea0d4 : tod === 'evening' ? 0x161233 : 0x060414,
     );
