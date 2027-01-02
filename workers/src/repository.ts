@@ -873,7 +873,29 @@ export async function getProjectDetail(
     taskCommentsByTask.set(c.task_id, list);
   }
 
-  const members = membersRes.results.map(mapMemberRow);
+  const viewerMembershipRow = viewerId
+    ? membersRes.results.find((member) => member.user_id === viewerId) ?? null
+    : null;
+  const viewerPlatformRole = viewerId
+    ? await db.prepare('SELECT platform_role FROM users WHERE id = ? LIMIT 1')
+        .bind(viewerId)
+        .first<{ platform_role: string }>()
+    : null;
+  const viewerProjectRole = viewerMembershipRow?.membership_status === 'active'
+    ? viewerMembershipRow.role
+    : null;
+  const canReviewPendingRequests =
+    viewerId === row.owner_id ||
+    viewerPlatformRole?.platform_role === 'admin' ||
+    viewerPlatformRole?.platform_role === 'moderator' ||
+    viewerProjectRole === 'maintainer' ||
+    viewerProjectRole === 'owner';
+  const visibleMemberRows = membersRes.results.filter((member) =>
+    member.membership_status === 'active' ||
+    member.user_id === viewerId ||
+    canReviewPendingRequests,
+  );
+  const members = visibleMemberRows.map(mapMemberRow);
   const milestones: ProjectMilestone[] = milestonesRes.results.map((m) => ({
     id: m.id,
     projectId: m.project_id,
@@ -896,7 +918,7 @@ export async function getProjectDetail(
     updatedAt: d.updated_at,
   }));
 
-  const viewerMembership = viewerId ? members.find((m) => m.userId === viewerId) ?? null : null;
+  const viewerMembership = viewerMembershipRow ? mapMemberRow(viewerMembershipRow) : null;
 
   return {
     ...summary,
