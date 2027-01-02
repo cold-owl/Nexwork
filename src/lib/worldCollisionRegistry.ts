@@ -29,6 +29,7 @@ import {
 } from './nocturneTransit.ts';
 import {
   CIVIC_PORTICO_GEOMETRY,
+  CIVIC_STREETLIGHT_GEOMETRY,
   CIVIC_PLAZA_LAYOUT,
   civicPlazaLocalToWorld,
   civicPlazaLocalToWorldAABB,
@@ -1452,17 +1453,30 @@ export function appendMasterplanPhysics(
     }
   }
 
-  // 2. Boulevard streetlights (solid plinth + pole cylinders)
+  // 2. Boulevard streetlights: the wide ground plinth and narrow tapered pole
+  // have separate collision volumes. A single 0.42m cylinder over the full
+  // 10.2m height blocked empty space around the visible shaft.
   for (const sl of layout.streetLights) {
+    pushCylinder(world, {
+      id: `${sl.id}:plinth`,
+      category: 'pillar',
+      role: 'solid',
+      x: sl.x,
+      z: sl.z,
+      radius: CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM,
+      minY: 0,
+      maxY: CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM,
+      surface: 'metal-walkway',
+    });
     pushCylinder(world, {
       id: sl.id,
       category: 'pillar',
       role: 'solid',
       x: sl.x,
       z: sl.z,
-      radius: 0.42,
-      minY: 0,
-      maxY: 10.2,
+      radius: CIVIC_STREETLIGHT_GEOMETRY.poleBottomRadiusM,
+      minY: CIVIC_STREETLIGHT_GEOMETRY.poleCenterY - CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
+      maxY: CIVIC_STREETLIGHT_GEOMETRY.poleCenterY + CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
       surface: 'metal-walkway',
     });
   }
