@@ -52,6 +52,7 @@ import {
   computeParkAmbientMotion,
 } from '../../lib/draftworkPark';
 import {
+  CIVIC_STREETLIGHT_GEOMETRY,
   BRIDGE_DECK_STANDARD,
   CIVIC_PLAZA_LAYOUT,
   NOCTURNE_BUILDING_STANDARD,
@@ -201,9 +202,9 @@ function buildInstancedStreetlights(
   positions: Array<{ x: number; z: number; yaw: number }>,
 ) {
   if (positions.length === 0) return;
-  const plinthGeo = trackGeo(geos, new THREE.CylinderGeometry(0.28, 0.42, 0.78, 8));
-  const baseRingGeo = trackGeo(geos, new THREE.TorusGeometry(0.32, 0.032, 6, 16));
-  const poleGeo = trackGeo(geos, new THREE.CylinderGeometry(0.085, 0.175, 9.6, 8));
+  const plinthGeo = trackGeo(geos, new THREE.CylinderGeometry(CIVIC_STREETLIGHT_GEOMETRY.plinthTopRadiusM, CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM, CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM, 8));
+  const baseRingGeo = trackGeo(geos, new THREE.TorusGeometry(CIVIC_STREETLIGHT_GEOMETRY.baseRingRadiusM, CIVIC_STREETLIGHT_GEOMETRY.baseRingTubeM, 6, 16));
+  const poleGeo = trackGeo(geos, new THREE.CylinderGeometry(CIVIC_STREETLIGHT_GEOMETRY.poleTopRadiusM, CIVIC_STREETLIGHT_GEOMETRY.poleBottomRadiusM, CIVIC_STREETLIGHT_GEOMETRY.poleHeightM, 8));
   const spineGeo = trackGeo(geos, new THREE.BoxGeometry(0.055, 5.2, 0.055));
   const armGeo = trackGeo(geos, new THREE.BoxGeometry(3.2, 0.11, 0.34));
   const bladeGeo = trackGeo(geos, new THREE.BoxGeometry(1.55, 0.09, 0.46));
@@ -236,18 +237,18 @@ function buildInstancedStreetlights(
     bucket.forEach((p, idx) => {
       const cosY = Math.cos(p.yaw);
       const sinY = Math.sin(p.yaw);
-      dummy.position.set(p.x, 0.39, p.z);
+      dummy.position.set(p.x, CIVIC_STREETLIGHT_GEOMETRY.plinthCenterY, p.z);
       dummy.rotation.set(0, p.yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       plinths.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x, 0.82, p.z);
+      dummy.position.set(p.x, CIVIC_STREETLIGHT_GEOMETRY.baseRingCenterY, p.z);
       dummy.rotation.set(Math.PI * 0.5, 0, p.yaw);
       dummy.updateMatrix();
       baseRings.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x, 5.4, p.z);
+      dummy.position.set(p.x, CIVIC_STREETLIGHT_GEOMETRY.poleCenterY, p.z);
       dummy.rotation.set(0, p.yaw, 0);
       dummy.updateMatrix();
       poles.setMatrixAt(idx, dummy.matrix);
