@@ -496,17 +496,16 @@ export class NocturneAudioEngine {
   setPrefs(next: NocturneAudioPrefs): boolean {
     this.prefs = normalizeAudioPrefs(next);
 
-    if (this.prefs.enabled && this.worldActive) {
+    if (this.isAudible() && this.worldActive) {
       this.ensureStarted();
-      this.applyCategoryGains();
-      this.applyMaster();
-    } else if (this.prefs.enabled) {
       this.applyCategoryGains();
       this.applyMaster();
     } else {
       this.applyMaster();
-      // Suspend even when resume() is still pending; closes the enable/disable race.
-      if (this.ctx && this.ctx.state !== 'closed') {
+      // Muting is a resource boundary, not only a zero-volume mix. Suspend the
+      // entire synthesis graph while muted, disabled, or outside the active World.
+      // This also closes the race where a pending resume() completes after mute.
+      if (this.ctx && this.ctx.state !== 'closed' && this.ctx.state !== 'suspended') {
         this.ctx.suspend().catch(() => {});
       }
     }
@@ -803,7 +802,7 @@ export class NocturneAudioEngine {
       }
     }
 
-    if (this.ctx && this.ctx.state === 'suspended' && this.worldActive && this.prefs.enabled) {
+    if (this.ctx && this.ctx.state === 'suspended' && this.worldActive && this.isAudible()) {
       this.ctx.resume().catch(() => {});
     }
   }
@@ -1504,9 +1503,9 @@ export class NocturneAudioEngine {
   setWorldActive(active: boolean): void {
     this.worldActive = active;
     if (!this.ctx || this.ctx.state === 'closed') return;
-    if (active && this.prefs.enabled && this.ctx.state === 'suspended') {
+    if (active && this.isAudible() && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
-    } else if ((!active || !this.prefs.enabled) && this.ctx.state === 'running') {
+    } else if ((!active || !this.isAudible()) && this.ctx.state !== 'suspended') {
       this.ctx.suspend().catch(() => {});
     }
   }

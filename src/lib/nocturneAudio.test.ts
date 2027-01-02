@@ -469,6 +469,12 @@ test('engine creates real-rolloff panners, handles mute/suspend/dispose, and avo
 
     engine.setPrefs({ ...DEFAULT_AUDIO_PREFS, muted: true });
     assert.equal(engine.getDiagnostics().targetMasterGain, 0);
+    assert.equal(suspended, 2, 'Muting must suspend the active AudioContext');
+    engine.setWorldActive(true);
+    assert.equal(resumed, 1, 'Reactivating the World must not resume audio while muted');
+
+    engine.setPrefs({ ...DEFAULT_AUDIO_PREFS, muted: false });
+    assert.equal(resumed, 2, 'Unmuting an active World should resume the AudioContext');
 
     engine.dispose();
     assert.equal(closed, 1);
