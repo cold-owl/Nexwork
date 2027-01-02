@@ -98,6 +98,10 @@ export function createGpuFencePacer(params: {
     if (rafId || timerId) {
       duplicateAttempts += 1;
       clearScheduled();
+      // clearScheduled cancels the poll callback too, so its normal stale-token
+      // branch cannot release a fence that is still waiting in the pending set.
+      // Release those sync handles now before replacing the continuation.
+      flushAllFences();
     }
     if (!canSchedule()) return;
     const token = ++generation;
