@@ -968,6 +968,13 @@ export async function handlePhase26WorkerRoute(
   if (attValidateMatch && method === 'POST') {
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
+    const project = await getProjectBySlug(decodeURIComponent(attValidateMatch[1]));
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    const role = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+    if (!role && !isPlatformManager) {
+      return jsonResponse({ error: 'Join this project before validating an attachment upload.' }, 403, request, env, { noStore: true });
+    }
     const body = await readJsonBody<{ fileName?: string; mimeType?: string; sizeBytes?: number }>(request);
     if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
     const check = validateAttachmentMeta({
