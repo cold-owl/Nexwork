@@ -79,6 +79,16 @@ test('public/_headers allows WebAssembly decoders without enabling JavaScript ev
 
   const connectSrcMatch = cspLine.match(/connect-src\s+([^;]+)/i);
   assert.ok(connectSrcMatch, 'CSP must specify connect-src');
-  assert.equal(connectSrcMatch[1].trim(), "'self'", 'connect-src must stay strictly same-origin');
-  assert.equal(connectSrcMatch[1].includes('workers.dev'), false, 'connect-src must not expose workers.dev');
+  const connectSources = connectSrcMatch[1].trim().split(/\s+/);
+  assert.ok(connectSources.includes("'self'"), 'connect-src must retain same-origin API access');
+  assert.deepEqual(
+    connectSources.filter((source) => source !== "'self'"),
+    ['wss://draftwork-api.saikiadhrishit.workers.dev'],
+    'only the exact production realtime WebSocket origin may be cross-origin',
+  );
+  assert.equal(
+    connectSources.some((source) => source.startsWith('https://') && source.includes('workers.dev')),
+    false,
+    'connect-src must not expose direct cross-origin Worker HTTP/API access',
+  );
 });
