@@ -67,7 +67,7 @@ export interface RouteCoverageEntry {
 }
 
 /**
- * Complete explicit classification of all 52 React Router `<Route>` declarations in `src/App.tsx`.
+ * Complete explicit classification of all 53 React Router `<Route>` declarations in `src/App.tsx`.
  * Zero routes are silently ignored.
  */
 export const ROUTE_COVERAGE_MANIFEST: readonly RouteCoverageEntry[] = [
@@ -79,6 +79,7 @@ export const ROUTE_COVERAGE_MANIFEST: readonly RouteCoverageEntry[] = [
 
   // Dedicated spatial rooms with display anchors
   { pattern: '/discover', classification: 'query-driven-parent', requiresAuth: false, roomSelectingQueryParams: ['view'], samplePath: '/discover', notes: 'Project Discovery Gallery; ?view=roadmap resolves to Observatory.' },
+  { pattern: '/projects', classification: 'shared-room-alias', requiresAuth: false, roomSelectingQueryParams: [], samplePath: '/projects', notes: 'Legacy project-list URL; redirects to the canonical Project Discovery Gallery.' },
   { pattern: '/repositories', classification: 'spatial-room', requiresAuth: false, roomSelectingQueryParams: [], samplePath: '/repositories', notes: 'Archive Repositories Hall.' },
   { pattern: '/search', classification: 'spatial-room', requiresAuth: false, roomSelectingQueryParams: [], samplePath: '/search', notes: 'Archive Search Index.' },
   { pattern: '/roadmap', classification: 'spatial-room', requiresAuth: false, roomSelectingQueryParams: [], samplePath: '/roadmap', notes: 'Observatory Horizon Overview.' },
