@@ -1388,6 +1388,22 @@ export function appendMasterplanPhysics(
         CIVIC_PORTICO_GEOMETRY.pierBaseHeightM,
         'concrete',
       );
+      addLocalBoxAsWorldCollider(
+        world,
+        `${spec.districtId}:portico-pier-trim:${sideLabel}`,
+        'pillar',
+        'solid',
+        spec.worldCenterX + offX,
+        spec.worldCenterZ + offZ,
+        faceRot,
+        pierX,
+        porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM,
+        CIVIC_PORTICO_GEOMETRY.pierTrimFootprintM,
+        CIVIC_PORTICO_GEOMETRY.pierTrimFootprintM,
+        CIVIC_PORTICO_GEOMETRY.pierTrimCenterY - CIVIC_PORTICO_GEOMETRY.pierTrimHeightM * 0.5,
+        CIVIC_PORTICO_GEOMETRY.pierTrimCenterY + CIVIC_PORTICO_GEOMETRY.pierTrimHeightM * 0.5,
+        'concrete',
+      );
       const bolLocalX = sgn * (spec.doorWidthM * 0.5 + CIVIC_PORTICO_GEOMETRY.bollardDoorClearanceM);
       const bolLocalZ = porticoDepth + CIVIC_PORTICO_GEOMETRY.bollardForwardOffsetM;
       const bolPos = civicPlazaLocalToWorld(spec, bolLocalX, bolLocalZ, 0);
