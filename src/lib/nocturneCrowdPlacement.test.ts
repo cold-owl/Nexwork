@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MEGABUILDING_SPECS } from './nocturneBuildingSpecs';
 import { getMasterplanRoadSegments } from './nocturneMasterplan';
+import { DRAFTWORK_PARK_LANTERNS } from './draftworkPark';
 import {
   CIVIC_PLAZA_LAYOUT,
   civicPlazaLocalToWorld,
@@ -43,6 +44,21 @@ test('decorative pedestrians stay on protected walk lanes outside promenade and 
       Math.abs(nearestBench.plazaX) + nearestBench.w / 2 < Math.min(...pools.map((pool) => Math.abs(pool.plazaX) - pool.curbW / 2)) - 0.2,
       'promenade benches must not intrude into reflecting-pool curbs',
     );
+  }
+
+  // Commons has additional Park lanterns between the pedestrian lane and benches.
+  // Keep the moving crowd body clear of their actual rendered footprint as well.
+  const pedestrianRadiusM = 0.2;
+  for (const laneX of pedestrianLanes.laneX) {
+    for (const lantern of DRAFTWORK_PARK_LANTERNS) {
+      if (lantern.plazaZ < pedestrianLanes.startZ || lantern.plazaZ > pedestrianLanes.endZ) continue;
+      const centerGap = Math.abs(laneX - lantern.plazaX);
+      const lanternHalfWidth = lantern.w * 0.5;
+      assert.ok(
+        centerGap - lanternHalfWidth - pedestrianRadiusM > 0.1,
+        `Commons crowd lane at ${laneX} overlaps ${lantern.id}`,
+      );
+    }
   }
 
   for (const building of MEGABUILDING_SPECS) {
