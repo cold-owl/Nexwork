@@ -1315,6 +1315,24 @@ export async function handlePhase26WorkerRoute(
     }
   };
 
+  const getProjectReadContext = async (project: {
+    id: string;
+    owner_id: string;
+  }): Promise<{
+    user: UserRow | null;
+    role: string | null;
+    isPlatformManager: boolean;
+    response: Response | null;
+  }> => {
+    const auth = await requireAuth();
+    if (!auth.user) {
+      return { user: null, role: null, isPlatformManager: false, response: auth.response };
+    }
+    const role = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+    return { user: auth.user, role, isPlatformManager, response: null };
+  };
+
   const slugifyTitle = (value: string) =>
     value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'doc';
 
@@ -1886,6 +1904,11 @@ export async function handlePhase26WorkerRoute(
   if (docsMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(docsMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     try {
       if (method === 'GET') {
         const rows = await env.DB.prepare(
@@ -1972,6 +1995,11 @@ export async function handlePhase26WorkerRoute(
   if (adrsMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(adrsMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     try {
       if (method === 'GET') {
         const rows = await env.DB.prepare(
@@ -2065,12 +2093,19 @@ export async function handlePhase26WorkerRoute(
   if (rfcsMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(rfcsMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     try {
       if (method === 'GET') {
         const rows = await env.DB.prepare(
-          `SELECT * FROM project_rfcs WHERE project_id = ? ORDER BY created_at DESC`
+          `SELECT * FROM project_rfcs
+           WHERE project_id = ? AND (status <> 'draft' OR ? = 1)
+           ORDER BY created_at DESC`
         )
-          .bind(project.id)
+          .bind(project.id, readContext.role !== null || readContext.isPlatformManager ? 1 : 0)
           .all<Record<string, unknown>>();
         return jsonResponse(
           {
@@ -2250,6 +2285,11 @@ export async function handlePhase26WorkerRoute(
   if (changelogMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(changelogMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     try {
       if (method === 'GET') {
         const rows = await env.DB.prepare(
@@ -2401,6 +2441,11 @@ export async function handlePhase26WorkerRoute(
   if (updatesMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(updatesMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (!readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Join this project before viewing async team updates.' }, 403, request, env, { noStore: true });
+    }
     try {
       if (method === 'GET') {
         const rows = await env.DB.prepare(
@@ -2659,6 +2704,11 @@ export async function handlePhase26WorkerRoute(
   if (taskTplMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(taskTplMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     try {
       if (method === 'GET') {
         const res = await env.DB.prepare('SELECT * FROM task_templates WHERE project_id = ? ORDER BY created_at DESC')
