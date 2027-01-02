@@ -213,10 +213,13 @@ export async function handleRealtimeHttpRoute(
       .run()
       .catch(() => {});
 
+    const wsUrl = new URL(NOCTURNE_WS_PATH, new URL(request.url).origin);
+    wsUrl.protocol = wsUrl.protocol === 'https:' ? 'wss:' : 'ws:';
     const payload: RealtimeTicketResponse = {
       ticket,
       expiresAt,
       wsPath: NOCTURNE_WS_PATH,
+      wsUrl: wsUrl.toString(),
       mode: 'durable-objects',
     };
     return jsonResponse(payload, 201, request, env, { noStore: true });
