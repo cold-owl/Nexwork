@@ -296,14 +296,20 @@ export const CIVIC_PLAZA_LAYOUT = Object.freeze({
     { id: 'planter-r-36', plazaX: 33, plazaZ: 36, w: 3.8, d: 3.8, h: 0.68 },
   ] as const),
   benches: Object.freeze([
-    { id: 'bench-l-22', plazaX: -9.5, plazaZ: 22, w: 0.9, d: 3.8, h: 0.52 },
-    { id: 'bench-l-32', plazaX: -9.5, plazaZ: 32, w: 0.9, d: 3.8, h: 0.52 },
-    { id: 'bench-r-22', plazaX: 9.5, plazaZ: 22, w: 0.9, d: 3.8, h: 0.52 },
-    { id: 'bench-r-32', plazaX: 9.5, plazaZ: 32, w: 0.9, d: 3.8, h: 0.52 },
+    { id: 'bench-l-22', plazaX: -10.25, plazaZ: 22, w: 0.9, d: 3.8, h: 0.52 },
+    { id: 'bench-l-32', plazaX: -10.25, plazaZ: 32, w: 0.9, d: 3.8, h: 0.52 },
+    { id: 'bench-r-22', plazaX: 10.25, plazaZ: 22, w: 0.9, d: 3.8, h: 0.52 },
+    { id: 'bench-r-32', plazaX: 10.25, plazaZ: 32, w: 0.9, d: 3.8, h: 0.52 },
   ] as const),
-  // Dedicated pedestrian lanes between the central promenade and reflecting pools.
-  // Decorative crowd must never orbit freely through district road corridors.
-  pedestrianLanes: Object.freeze({ laneX: [-8.1, 8.1] as const, startZ: 16, endZ: 44 }),
+  // Shared row geometry for the rendered and physical plaza path bollards.
+  pathBollards: Object.freeze({
+    offsetX: 7.85,
+    radiusM: 0.14,
+    z: [10, 16, 22, 28, 34, 40, 46] as const,
+  }),
+  // Dedicated pedestrian lanes between the promenade, bollard line, benches and pools.
+  // A 0.8 m centre-to-centre offset from bollards leaves room for the full pedestrian body.
+  pedestrianLanes: Object.freeze({ laneX: [-8.65, 8.65] as const, startZ: 16, endZ: 44 }),
 });
 
 /** Height for water-surface effects, offset slightly above the rendered pool slab. */
