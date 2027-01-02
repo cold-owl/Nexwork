@@ -16,7 +16,7 @@ test.describe('Navigation & Portal Reconciliation Matrix', () => {
 
   test('legacy /projects landing URL resolves to the canonical project discovery route', async ({ page }) => {
     await page.goto('/projects');
-    await expect(page).toHaveURL(/\\/discover$/);
+    await expect.poll(() => page.evaluate(() => window.location.pathname)).toBe('/discover');
     await expect(page.getByTestId('adaptive-workspace-host')).toHaveAttribute('data-workspace-hidden', 'false');
     await expect(page.getByTestId('unified-top-bar')).toBeVisible();
   });
