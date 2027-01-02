@@ -2313,22 +2313,33 @@ async function handleNetworkRouteInner(
     const spaceType = (url.searchParams.get('type') ?? '').trim();
 
     const spacesRes = await db.prepare('SELECT * FROM network_spaces ORDER BY created_at DESC LIMIT 100').all<SpaceRow>();
-    const membersRes = await db
-      .prepare("SELECT space_id, user_id, role, status FROM network_space_members WHERE status = 'active'")
-      .all<{ space_id: string; user_id: string; role: 'owner' | 'admin' | 'moderator' | 'member'; status: 'active' }>();
-    const channelsRes = await db
-      .prepare('SELECT space_id, COUNT(*) AS cnt FROM network_channels GROUP BY space_id')
-      .all<{ space_id: string; cnt: number }>();
-
-    const memCountMap = new Map<string, number>();
-    const myMemberMap = new Map<string, SpaceMemberRow>();
-    for (const m of membersRes.results) {
-      memCountMap.set(m.space_id, (memCountMap.get(m.space_id) ?? 0) + 1);
-      if (viewer && m.user_id === viewer.id) {
-        myMemberMap.set(m.space_id, { space_id: m.space_id, user_id: m.user_id, role: m.role, status: m.status, joined_at: '' });
-      }
+    const spaceIds = spacesRes.results.map((space) => space.id);
+    if (spaceIds.length === 0) {
+      return jsonResponse({ spaces: [] }, 200, request, env, { noStore: Boolean(viewer) });
     }
-    const chCountMap = new Map(channelsRes.results.map((c) => [c.space_id, Number(c.cnt)]));
+    const spacePlaceholders = spaceIds.map(() => '?').join(', ');
+    const [memberCountsRes, myMembershipsRes, channelsRes] = await Promise.all([
+      db.prepare(
+        `SELECT space_id, COUNT(*) AS cnt FROM network_space_members
+         WHERE status = 'active' AND space_id IN (${spacePlaceholders})
+         GROUP BY space_id`,
+      ).bind(...spaceIds).all<{ space_id: string; cnt: number }>(),
+      viewer
+        ? db.prepare(
+            `SELECT * FROM network_space_members
+             WHERE user_id = ? AND space_id IN (${spacePlaceholders})`,
+          ).bind(viewer.id, ...spaceIds).all<SpaceMemberRow>()
+        : Promise.resolve({ results: [] as SpaceMemberRow[] }),
+      db.prepare(
+        `SELECT space_id, COUNT(*) AS cnt FROM network_channels
+         WHERE space_id IN (${spacePlaceholders})
+         GROUP BY space_id`,
+      ).bind(...spaceIds).all<{ space_id: string; cnt: number }>(),
+    ]);
+
+    const memCountMap = new Map(memberCountsRes.results.map((row) => [row.space_id, Number(row.cnt)]));
+    const myMemberMap = new Map(myMembershipsRes.results.map((member) => [member.space_id, member]));
+    const chCountMap = new Map(channelsRes.results.map((row) => [row.space_id, Number(row.cnt)]));
 
     const list = spacesRes.results
       .filter((s) => {
