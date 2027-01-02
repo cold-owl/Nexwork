@@ -359,7 +359,9 @@ describe('Cloudflare Worker + Durable Object Realtime Hub (Phase 4)', () => {
     // Valid ticket issuance stores only SHA-256 hash in D1 (never plaintext ticket)
     const ticketRes = await h.requestTicket(alice.token);
     assert.equal(ticketRes.status, 201);
-    const { ticket } = (await ticketRes.json()) as { ticket: string };
+    const { ticket, wsPath, wsUrl } = (await ticketRes.json()) as { ticket: string; wsPath: string; wsUrl: string };
+    assert.equal(wsPath, NOCTURNE_WS_PATH);
+    assert.equal(wsUrl, `wss://api.draftwork.example${NOCTURNE_WS_PATH}`);
     const stored = h.sqlite.prepare('SELECT ticket_hash, origin, consumed_at FROM realtime_ws_tickets').all() as Array<{
       ticket_hash: string;
       origin: string;
