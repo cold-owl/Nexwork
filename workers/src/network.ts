@@ -2254,6 +2254,9 @@ async function handleNetworkRouteInner(
     if (!part) {
       return jsonResponse({ error: 'Not a participant.' }, 403, request, env, { noStore: true });
     }
+    if (!(await canAccessProjectConversation(db, convId, auth.user.id))) {
+      return jsonResponse({ error: 'You must remain an active project member to access this conversation.' }, 403, request, env, { noStore: true });
+    }
     const body = await readJsonBody<{ muted?: boolean; archived?: boolean }>(request);
     if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
     const nextMuted = typeof body.data.muted === 'boolean' ? (body.data.muted ? 1 : 0) : part.muted;
