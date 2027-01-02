@@ -581,9 +581,9 @@ export function buildEnclosedMegabuildingShell(
 
   for (const sgn of [-1, 1]) {
     const pierX = sgn * (porticoWidth * 0.5 - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM);
-    addScaledBox(porticoGroup, unitBox, 1.56, porticoH + 0.08, 1.56, pal.trim, pierX, porticoH * 0.5, porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM, true, true);
-    addScaledBox(porticoGroup, unitBox, CIVIC_PORTICO_GEOMETRY.pierFootprintM, 0.52, CIVIC_PORTICO_GEOMETRY.pierFootprintM, mats.highDensityStructural, pierX, 0.26, porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM, true, true);
-    addScaledBox(porticoGroup, unitBox, 1.88, 0.14, 1.88, mats.polishedMetalTrim, pierX, 0.58, porticoDepth - 1.1, true, false);
+    addScaledBox(porticoGroup, unitBox, CIVIC_PORTICO_GEOMETRY.pierBodyFootprintM, porticoH + 0.08, CIVIC_PORTICO_GEOMETRY.pierBodyFootprintM, pal.trim, pierX, porticoH * 0.5, porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM, true, true);
+    addScaledBox(porticoGroup, unitBox, CIVIC_PORTICO_GEOMETRY.pierBaseFootprintM, CIVIC_PORTICO_GEOMETRY.pierBaseHeightM, CIVIC_PORTICO_GEOMETRY.pierBaseFootprintM, mats.highDensityStructural, pierX, CIVIC_PORTICO_GEOMETRY.pierBaseHeightM * 0.5, porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM, true, true);
+    addScaledBox(porticoGroup, unitBox, 1.88, 0.14, 1.88, mats.polishedMetalTrim, pierX, 0.58, porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM, true, false);
     addScaledBox(porticoGroup, unitBox, 0.16, porticoH - 1.2, 0.12, mats.carbonComposite, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.3, false, false);
     addScaledBox(porticoGroup, unitBox, 0.06, porticoH - 1.8, 0.05, pal.accent, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.24, false, false);
 
