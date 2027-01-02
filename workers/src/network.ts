@@ -1882,10 +1882,37 @@ async function handleNetworkRouteInner(
       }
     }
 
+    const projectId = typeof body.data.projectId === 'string' && body.data.projectId.trim() ? body.data.projectId.trim() : null;
+    if (kind === 'project' && !projectId) {
+      return jsonResponse({ error: 'A project must be selected for a project conversation.' }, 400, request, env, { noStore: true });
+    }
+    if (kind !== 'project' && projectId) {
+      return jsonResponse({ error: 'A project can only be attached to a project conversation.' }, 400, request, env, { noStore: true });
+    }
+    if (kind === 'project' && projectId) {
+      const project = await db.prepare(
+        'SELECT id, owner_id FROM projects WHERE id = ?',
+      ).bind(projectId).first<{ id: string; owner_id: string }>();
+      if (!project) return jsonResponse({ error: 'The selected project was not found.' }, 404, request, env, { noStore: true });
+
+      const participantIds = [auth.user.id, ...targets.map((target) => target.id)];
+      const memberships = await db.prepare(
+        `SELECT user_id FROM project_members
+         WHERE project_id = ? AND membership_status = 'active'
+           AND user_id IN (${participantIds.map(() => '?').join(', ')})`,
+      ).bind(projectId, ...participantIds).all<{ user_id: string }>();
+      const activeMembers = new Set(memberships.results.map((member) => member.user_id));
+      if (project.owner_id !== auth.user.id) activeMembers.add(project.owner_id);
+      const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+      const missingMembership = participantIds.filter((userId) => !activeMembers.has(userId));
+      if (missingMembership.length > 0 && !isPlatformManager) {
+        return jsonResponse({ error: 'Every participant must own or actively belong to the selected project.' }, 403, request, env, { noStore: true });
+      }
+    }
+
     const convId = crypto.randomUUID();
     const convKind: 'direct' | 'group' | 'project' = targets.length > 1 && kind === 'direct' ? 'group' : kind;
     const title = typeof body.data.title === 'string' ? body.data.title.trim().slice(0, 80) : '';
-    const projectId = typeof body.data.projectId === 'string' && body.data.projectId.trim() ? body.data.projectId.trim() : null;
     const ts = nowIso();
 
     const stmts = [
@@ -2358,6 +2385,40 @@ async function handleNetworkRouteInner(
     const orgId = typeof body.data.orgId === 'string' && body.data.orgId.trim() ? body.data.orgId.trim() : null;
     const projectId =
       typeof body.data.projectId === 'string' && body.data.projectId.trim() ? body.data.projectId.trim() : null;
+
+    const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+    if (orgId) {
+      const org = await db.prepare('SELECT id FROM organizations WHERE id = ?').bind(orgId).first<{ id: string }>();
+      if (!org) return jsonResponse({ error: 'The linked organization was not found.' }, 404, request, env, { noStore: true });
+      const orgRole = await db.prepare(
+        "SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+      ).bind(orgId, auth.user.id).first<{ role: string }>();
+      if (!isPlatformManager && orgRole?.role !== 'owner' && orgRole?.role !== 'admin') {
+        return jsonResponse({ error: 'You must be an active organization owner or admin to link a Space.' }, 403, request, env, { noStore: true });
+      }
+    }
+    if (projectId) {
+      const project = await db.prepare(
+        'SELECT id, owner_id FROM projects WHERE id = ?',
+      ).bind(projectId).first<{ id: string; owner_id: string }>();
+      if (!project) return jsonResponse({ error: 'The linked project was not found.' }, 404, request, env, { noStore: true });
+      const projectRole = project.owner_id === auth.user.id
+        ? 'owner'
+        : (await db.prepare(
+            "SELECT role FROM project_members WHERE project_id = ? AND user_id = ? AND membership_status = 'active' LIMIT 1",
+          ).bind(projectId, auth.user.id).first<{ role: string }>())?.role;
+      if (!isPlatformManager && projectRole !== 'owner' && projectRole !== 'maintainer') {
+        return jsonResponse({ error: 'You must be an active project owner or maintainer to link a Space.' }, 403, request, env, { noStore: true });
+      }
+      if (orgId) {
+        const linkedProject = await db.prepare(
+          'SELECT 1 AS ok FROM organization_projects WHERE organization_id = ? AND project_id = ? LIMIT 1',
+        ).bind(orgId, projectId).first<{ ok: number }>();
+        if (!linkedProject) {
+          return jsonResponse({ error: 'The selected project is not linked to the selected organization.' }, 400, request, env, { noStore: true });
+        }
+      }
+    }
 
     const defaultChannels: Array<{ slug: string; name: string; category: NetworkChannelCategory; description: string }> = [
       { slug: 'general', name: 'general', category: 'general', description: 'General discussion and introductions' },
