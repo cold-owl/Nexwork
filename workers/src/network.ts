@@ -3179,23 +3179,33 @@ async function handleNetworkRouteInner(
       ? (String(body.data.status) as 'going' | 'interested' | 'cancelled')
       : 'going';
     const reminderEnabled = typeof body.data.reminderEnabled === 'boolean' ? body.data.reminderEnabled : true;
-    if (status === 'going' && ev.max_attendees) {
-      const cnt = await db
-        .prepare("SELECT COUNT(*) AS cnt FROM network_event_registrations WHERE event_id = ? AND status = 'going' AND user_id <> ?")
-        .bind(ev.id, auth.user.id)
-        .first<{ cnt: number }>();
-      if (Number(cnt?.cnt ?? 0) >= ev.max_attendees) {
-        return jsonResponse({ error: 'This event has reached capacity.' }, 409, request, env, { noStore: true });
-      }
+    // Capacity check and reservation happen in one SQLite statement. A separate
+    // COUNT followed by INSERT lets concurrent requests claim the same final seat.
+    const reservation = await db.prepare(
+      `INSERT INTO network_event_registrations
+         (event_id, user_id, status, reminder_enabled, registered_at)
+       SELECT ?, ?, ?, ?, ?
+       WHERE (? <> 'going' OR ? IS NULL OR (
+         SELECT COUNT(*) FROM network_event_registrations
+         WHERE event_id = ? AND status = 'going' AND user_id <> ?
+       ) < ?)
+       ON CONFLICT(event_id, user_id) DO UPDATE
+         SET status = excluded.status, reminder_enabled = excluded.reminder_enabled`,
+    ).bind(
+      ev.id,
+      auth.user.id,
+      status,
+      reminderEnabled ? 1 : 0,
+      nowIso(),
+      status,
+      ev.max_attendees,
+      ev.id,
+      auth.user.id,
+      ev.max_attendees,
+    ).run();
+    if (Number(reservation.meta?.changes ?? 0) !== 1) {
+      return jsonResponse({ error: 'This event has reached capacity.' }, 409, request, env, { noStore: true });
     }
-    await db
-      .prepare(
-        `INSERT INTO network_event_registrations (event_id, user_id, status, reminder_enabled, registered_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(event_id, user_id) DO UPDATE SET status = excluded.status, reminder_enabled = excluded.reminder_enabled`,
-      )
-      .bind(ev.id, auth.user.id, status, reminderEnabled ? 1 : 0, nowIso())
-      .run();
     return jsonResponse({ status, reminderEnabled }, 200, request, env, { noStore: true });
   }
 
