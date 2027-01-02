@@ -329,6 +329,139 @@ test('Worker enforces identity spoofing protection, unauthorized guards, and D1 
     };
     assert.deepEqual(aliceDraftBody.attachments.map((attachment) => attachment.id), ['attachment-draft-private']);
 
+    // Project knowledge reads require authentication and respect draft-project membership.
+    db.prepare(
+      `INSERT INTO project_documents
+        (id, project_id, section, title, slug, content_markdown, sort_order, author_id, created_at, updated_at)
+       VALUES (?, ?, 'Architecture', ?, ?, ?, 0, ?, ?, ?)`,
+    ).run(
+      'public-project-doc',
+      'attachment-public-project',
+      'Public project documentation',
+      'public-project-documentation',
+      'Document content visible to signed-in project viewers.',
+      alice.userId,
+      projectNow,
+      projectNow,
+    );
+    db.prepare(
+      `INSERT INTO project_documents
+        (id, project_id, section, title, slug, content_markdown, sort_order, author_id, created_at, updated_at)
+       VALUES (?, ?, 'Private', ?, ?, ?, 0, ?, ?, ?)`,
+    ).run(
+      'draft-project-doc',
+      'attachment-draft-project',
+      'Draft project documentation',
+      'draft-project-documentation',
+      'Private draft content.',
+      alice.userId,
+      projectNow,
+      projectNow,
+    );
+    db.prepare(
+      `INSERT INTO project_rfcs
+        (id, project_id, title, summary, body_markdown, status, author_id, created_at, updated_at)
+       VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)`,
+    ).run(
+      'public-project-rfc-draft',
+      'attachment-public-project',
+      'Unpublished project proposal',
+      'Private draft text.',
+      'draft',
+      alice.userId,
+      projectNow,
+      projectNow,
+    );
+    db.prepare(
+      `INSERT INTO project_rfcs
+        (id, project_id, title, summary, body_markdown, status, author_id, created_at, updated_at)
+       VALUES (?, ?, ?, '', ?, ?, ?, ?, ?)`,
+    ).run(
+      'public-project-rfc-open',
+      'attachment-public-project',
+      'Published project proposal',
+      'Public proposal text.',
+      'open',
+      alice.userId,
+      projectNow,
+      projectNow,
+    );
+
+    const anonymousDocs = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/docs'),
+      env,
+    );
+    assert.equal(anonymousDocs.status, 401);
+    const bobPublicDocs = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/docs', {
+        headers: { authorization: `Bearer ${bob.token}` },
+      }),
+      env,
+    );
+    assert.equal(bobPublicDocs.status, 200);
+    assert.equal(((await bobPublicDocs.json()) as { docs: Array<{ id: string }> }).docs[0]?.id, 'public-project-doc');
+
+    const bobDraftDocs = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-draft-project/docs', {
+        headers: { authorization: `Bearer ${bob.token}` },
+      }),
+      env,
+    );
+    assert.equal(bobDraftDocs.status, 404);
+    const aliceDraftDocs = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-draft-project/docs', {
+        headers: { authorization: `Bearer ${alice.token}` },
+      }),
+      env,
+    );
+    assert.equal(aliceDraftDocs.status, 200);
+    assert.equal(((await aliceDraftDocs.json()) as { docs: Array<{ id: string }> }).docs[0]?.id, 'draft-project-doc');
+
+    const anonymousRfcList = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/rfcs'),
+      env,
+    );
+    assert.equal(anonymousRfcList.status, 401);
+    const bobRfcList = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/rfcs', {
+        headers: { authorization: `Bearer ${bob.token}` },
+      }),
+      env,
+    );
+    assert.equal(bobRfcList.status, 200);
+    assert.deepEqual(
+      ((await bobRfcList.json()) as { rfcs: Array<{ id: string }> }).rfcs.map((rfc) => rfc.id),
+      ['public-project-rfc-open'],
+    );
+    const aliceRfcList = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/rfcs', {
+        headers: { authorization: `Bearer ${alice.token}` },
+      }),
+      env,
+    );
+    assert.equal(aliceRfcList.status, 200);
+    assert.equal(((await aliceRfcList.json()) as { rfcs: Array<{ id: string }> }).rfcs.length, 2);
+
+    const bobAsyncUpdates = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/updates', {
+        headers: { authorization: `Bearer ${bob.token}` },
+      }),
+      env,
+    );
+    assert.equal(bobAsyncUpdates.status, 403);
+
+    for (const publicKnowledgePath of [
+      '/api/projects/attachment-public-project/adrs',
+      '/api/projects/attachment-public-project/changelog',
+      '/api/projects/attachment-public-project/task-templates',
+    ]) {
+      const anonymousRead = await worker.fetch(
+        new Request(`https://api.preview.example${publicKnowledgePath}`),
+        env,
+      );
+      assert.equal(anonymousRead.status, 401, publicKnowledgePath);
+    }
+
     // 2. Unauthorized admin, OAuth, and steward room boundaries (401 anon, 403 member)
     const restrictedGets = [
       '/api/admin/overview',
