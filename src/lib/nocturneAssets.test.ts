@@ -7,11 +7,20 @@ import {
   resolveWorldCollisions,
 } from './nocturneAssets';
 import { WORLD_DISTRICTS } from './spatialWorld';
+import { STREAMING_CELL_SIZE_M, STREAMING_GRID_COLS, STREAMING_GRID_ROWS } from './worldStreaming';
 
 test('asset manifest lists complete procedural entries with zero external HTTP URLs', () => {
   assert.ok(NOCTURNE_ASSET_MANIFEST.length >= 8);
   const ids = new Set(NOCTURNE_ASSET_MANIFEST.map((item) => item.id));
   assert.equal(ids.size, NOCTURNE_ASSET_MANIFEST.length);
+
+  const streaming = NOCTURNE_ASSET_MANIFEST.find((item) => item.id === 'sys-world-streaming-grid');
+  assert.ok(streaming, 'Spatial streaming engine must be present in the asset manifest');
+  assert.equal(
+    streaming!.resolutionOrScale,
+    `${STREAMING_GRID_COLS * STREAMING_GRID_ROWS} cells (${STREAMING_CELL_SIZE_M}×${STREAMING_CELL_SIZE_M}m, ${STREAMING_GRID_COLS}×${STREAMING_GRID_ROWS} grid) + building sub-cells`,
+    'Asset manifest must describe the live streaming grid, not a stale historical layout',
+  );
 
   for (const item of NOCTURNE_ASSET_MANIFEST) {
     assert.equal(item.source, 'procedural-in-repo');
