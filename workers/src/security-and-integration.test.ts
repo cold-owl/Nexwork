@@ -329,6 +329,49 @@ test('Worker enforces identity spoofing protection, unauthorized guards, and D1 
     };
     assert.deepEqual(aliceDraftBody.attachments.map((attachment) => attachment.id), ['attachment-draft-private']);
 
+    // Public organization feeds must not reveal linked draft projects.
+    db.prepare(
+      `INSERT INTO organizations
+        (id, slug, name, org_type, description, visibility, created_by_user_id, created_at, updated_at)
+       VALUES (?, ?, ?, 'engineering_team', '', 'public', ?, ?, ?)`,
+    ).run(
+      'attachment-org',
+      'attachment-org',
+      'Attachment Test Organization',
+      alice.userId,
+      projectNow,
+      projectNow,
+    );
+    db.prepare(
+      `INSERT INTO organization_members
+        (id, organization_id, user_id, role, status, joined_at)
+       VALUES (?, ?, ?, 'owner', 'active', ?)`,
+    ).run('attachment-org-owner', 'attachment-org', alice.userId, projectNow);
+    db.prepare(
+      `INSERT INTO organization_projects
+        (organization_id, project_id, assigned_by_user_id, assigned_at)
+       VALUES (?, ?, ?, ?)`,
+    ).run('attachment-org', 'attachment-public-project', alice.userId, projectNow);
+    db.prepare(
+      `INSERT INTO organization_projects
+        (organization_id, project_id, assigned_by_user_id, assigned_at)
+       VALUES (?, ?, ?, ?)`,
+    ).run('attachment-org', 'attachment-draft-project', alice.userId, projectNow);
+
+    const publicOrganizationDetail = await worker.fetch(
+      new Request('https://api.preview.example/api/organizations/attachment-org'),
+      env,
+    );
+    assert.equal(publicOrganizationDetail.status, 200);
+    const publicOrganizationBody = (await publicOrganizationDetail.json()) as {
+      projects: Array<{ slug: string }>;
+    };
+    assert.deepEqual(
+      publicOrganizationBody.projects.map((project) => project.slug),
+      ['attachment-public-project'],
+      'public organization details must not disclose linked draft project metadata',
+    );
+
     // Public project details must not leak pending join-request messages or requested skills.
     db.prepare(
       `INSERT INTO project_members
