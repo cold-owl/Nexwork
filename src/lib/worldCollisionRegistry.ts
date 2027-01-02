@@ -28,6 +28,7 @@ import {
   SKYBRIDGES,
 } from './nocturneTransit.ts';
 import {
+  CIVIC_PLAZA_LAYOUT,
   civicPlazaLocalToWorld,
   civicPlazaLocalToWorldAABB,
 } from './worldGeometryManifest.ts';
@@ -1386,15 +1387,15 @@ export function appendMasterplanPhysics(
     // 14 flanking civic plaza path bollards
     for (const sgn of [-1, 1]) {
       const sideLabel = sgn < 0 ? 'l' : 'r';
-      for (const bz of [10, 16, 22, 28, 34, 40, 46]) {
-        const bp = civicPlazaLocalToWorld(spec, sgn * 7.85, bz, 0);
+      for (const bz of CIVIC_PLAZA_LAYOUT.pathBollards.z) {
+        const bp = civicPlazaLocalToWorld(spec, sgn * CIVIC_PLAZA_LAYOUT.pathBollards.offsetX, bz, 0);
         pushCylinder(world, {
           id: `${spec.districtId}:plaza-bollard:${sideLabel}:${bz}`,
           category: 'pillar',
           role: 'solid',
           x: bp.x,
           z: bp.z,
-          radius: 0.14,
+          radius: CIVIC_PLAZA_LAYOUT.pathBollards.radiusM,
           minY: 0,
           maxY: 1.16,
           surface: 'metal-walkway',
