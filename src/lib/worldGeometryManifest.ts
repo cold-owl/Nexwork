@@ -249,6 +249,24 @@ export const CIVIC_PORTICO_GEOMETRY = Object.freeze({
 });
 
 /**
+ * Canonical boulevard streetlight dimensions shared by instanced rendering and physics.
+ * The plinth and narrow tapered shaft intentionally have separate collision volumes.
+ */
+export const CIVIC_STREETLIGHT_GEOMETRY = Object.freeze({
+  plinthTopRadiusM: 0.28,
+  plinthBottomRadiusM: 0.42,
+  plinthHeightM: 0.78,
+  plinthCenterY: 0.39,
+  baseRingRadiusM: 0.32,
+  baseRingTubeM: 0.032,
+  baseRingCenterY: 0.82,
+  poleTopRadiusM: 0.085,
+  poleBottomRadiusM: 0.175,
+  poleHeightM: 9.6,
+  poleCenterY: 5.4,
+});
+
+/**
  * Shared layout dimensions for ALL 9 megabuilding civic arrival plazas.
  * Central promenade (`|plazaX| < 7.25`) stays strictly unobstructed so every
  * building spawn walks cleanly straight into its automatic portal doors.
