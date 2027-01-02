@@ -2322,6 +2322,15 @@ export function validateWorldPlacement(
     }
   }
 
+  // Raised bridge streetlights are intentionally mounted on their rendered
+  // sidewalk surface. Only their exact registry ID + expected base elevation
+  // may bypass the ground-prop floating check; arbitrary elevated props remain errors.
+  const approvedRaisedStreetlightBaseY = new Map(
+    layout.streetLights
+      .filter((light) => light.baseY > 0.25)
+      .map((light) => [light.id, light.baseY] as const),
+  );
+
   // 3. Validate collider ID uniqueness & finite non-degenerate bounds
   const seenIds = new Set<string>();
   const registerId = (id: string, x: number, y: number, z: number) => {
@@ -2380,7 +2389,15 @@ export function validateWorldPlacement(
         detail: 'Invalid or degenerate CylinderCollider bounds',
       });
     }
-    if ((cyl.id.startsWith('tree:') || cyl.id.startsWith('streetlight:')) && cyl.minY > 0.25) {
+    const expectedRaisedStreetlightBaseY = approvedRaisedStreetlightBaseY.get(cyl.id);
+    const isExpectedRaisedStreetlight =
+      expectedRaisedStreetlightBaseY !== undefined &&
+      Math.abs(cyl.minY - expectedRaisedStreetlightBaseY) <= 0.001;
+    if (
+      (cyl.id.startsWith('tree:') || cyl.id.startsWith('streetlight:')) &&
+      cyl.minY > 0.25 &&
+      !isExpectedRaisedStreetlight
+    ) {
       issues.push({
         code: 'floating-solid',
         severity: 'error',
