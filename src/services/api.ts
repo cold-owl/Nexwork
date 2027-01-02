@@ -109,11 +109,15 @@ export async function apiRequest<T>(
     if (isMutatingMethod(method) && !headers.has('X-Requested-With')) {
       headers.set('X-Requested-With', 'Draftwork');
     }
-    // Same-origin auth calls opt into cookie-only responses so JS never handles raw session tokens
-    if (isSameOriginApi() && method === 'POST' && COOKIE_ONLY_AUTH_PATHS.has(normalizedPath)) {
+    // Same-origin login/register calls opt into HttpOnly cookie-only responses.
+    // Never attach the previous account's bearer token to a new identity request:
+    // dual-mode Workers prefer Authorization over the newly-issued session cookie.
+    const cookieOnlyAuthRequest =
+      isSameOriginApi() && method === 'POST' && COOKIE_ONLY_AUTH_PATHS.has(normalizedPath);
+    if (cookieOnlyAuthRequest) {
       headers.set('X-Draftwork-Cookie-Only', '1');
     }
-    if (SESSION_TRANSPORT !== 'cookie' && activeToken) {
+    if (SESSION_TRANSPORT !== 'cookie' && activeToken && !cookieOnlyAuthRequest) {
       headers.set('Authorization', `Bearer ${activeToken}`);
     }
 
