@@ -19,6 +19,7 @@ import {
 import { computeSafeThirdPersonDistance } from './thirdPersonCamera.ts';
 import { getMasterplanLayout } from './worldCollisionRegistry.ts';
 import {
+  BENCH_BACKREST_TOP_EXTENSION_M,
   CIVIC_PORTICO_GEOMETRY,
   CIVIC_STREETLIGHT_GEOMETRY,
   CIVIC_PLAZA_LAYOUT,
@@ -36,6 +37,7 @@ import {
 } from './worldGeometryManifest.ts';
 import {
   DRAFTWORK_PARK_BENCHES,
+  DRAFTWORK_PARK_FURNITURE,
   getDraftworkParkSpawnWorld,
   parkPlazaLocalToWorld,
 } from './draftworkPark.ts';
@@ -164,6 +166,29 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
       );
     }
 
+  });
+
+  it('extends civic and Commons Park bench colliders over their rendered backrests', () => {
+    const { physicsWorld } = buildMasterPhysicsWorld();
+    const collisionById = new Map(physicsWorld.colliders.map((collider) => [collider.id, collider]));
+
+    for (const bench of CIVIC_PLAZA_LAYOUT.benches) {
+      const collider = collisionById.get(`commons:plaza:${bench.id}`);
+      assert.ok(collider, `Missing civic bench collider ${bench.id}`);
+      assert.ok(
+        Math.abs(collider.maxY - (bench.h + BENCH_BACKREST_TOP_EXTENSION_M)) < 1e-6,
+        `${bench.id} collider must cover the rendered backrest top`,
+      );
+    }
+
+    for (const bench of DRAFTWORK_PARK_FURNITURE.filter((fixture) => fixture.kind === 'bench')) {
+      const collider = collisionById.get(bench.id);
+      assert.ok(collider, `Missing Park bench collider ${bench.id}`);
+      assert.ok(
+        Math.abs(collider.maxY - (bench.baseY + bench.h + BENCH_BACKREST_TOP_EXTENSION_M)) < 1e-6,
+        `${bench.id} collider must cover the rendered backrest top`,
+      );
+    }
   });
 
   it('matches boulevard streetlight plinth and pole collision volumes to visible geometry', () => {
