@@ -59,11 +59,20 @@ export interface SlidingDoorRig {
   halfTravelM: number;
 }
 
+export interface ElevatorLandingDoorRig {
+  floorIndex: number;
+  leftLeaf: THREE.Mesh;
+  rightLeaf: THREE.Mesh;
+  baseLeftZ: number;
+  baseRightZ: number;
+}
+
 export interface ElevatorRig {
   elevatorId: string;
   cabGroup: THREE.Group;
   doorLeft: THREE.Mesh;
   doorRight: THREE.Mesh;
+  landingDoors: ElevatorLandingDoorRig[];
 }
 
 export interface BuiltMegabuilding {
@@ -409,21 +418,14 @@ export function buildEnclosedMegabuildingShell(
       addBox(lod3Group, geos, ws.w, ws.h, ws.d, mat, ws.x, ws.y, ws.z, true, true);
     } else if (ws.kind === 'slab') {
       addBox(lod3Group, geos, ws.w, ws.h, ws.d, pal.floorMat, ws.x, ws.y, ws.z, false, true);
+    } else if (ws.kind === 'ceiling') {
+      addBox(lod3Group, geos, ws.w, ws.h, ws.d, pal.roof, ws.x, ws.y, ws.z, true, true);
     }
   }
 
-  // Deep monumental roof perimeter slab framing a central sunlit glass atrium skylight
-  const roofThick = 1.6;
-  const roofY = h + roofThick * 0.5;
+  // Roof perimeter panels are rendered from the same specification as physics.
   const skyW = spec.atriumWidthM + 4;
   const skyD = spec.atriumDepthM + 4;
-  const sideRoofW = (w - skyW) * 0.5 + 1.4;
-  const sideRoofD = (d - skyD) * 0.5 + 1.4;
-
-  addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.roof, 0, roofY, -(skyD * 0.5 + sideRoofD * 0.5), true, true);
-  addBox(lod3Group, geos, w + 4.4, roofThick, sideRoofD + 1.2, pal.roof, 0, roofY, skyD * 0.5 + sideRoofD * 0.5, true, true);
-  addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.roof, -(skyW * 0.5 + sideRoofW * 0.5), roofY, 0, true, true);
-  addBox(lod3Group, geos, sideRoofW + 1.2, roofThick, skyD, pal.roof, skyW * 0.5 + sideRoofW * 0.5, roofY, 0, true, true);
 
   const skylight = new THREE.Mesh(
     trackGeo(geos, new THREE.BoxGeometry(skyW, 0.25, skyD)),
@@ -1657,6 +1659,21 @@ export function buildMegabuildingInterior(
   cabGroup.add(doorLeft, doorRight);
   interiorGroup.add(cabGroup);
 
+  // Every floor has a pair of physical landing leaves; these remain closed
+  // unless the elevator cabin is aligned with that floor and its doors are open.
+  const landingDoorGeo = trackGeo(ownedGeos, new THREE.BoxGeometry(0.1, 2.45, elD * 0.5 + 0.08));
+  const landingDoors: ElevatorLandingDoorRig[] = [];
+  for (const floor of spec.floors) {
+    const baseLeftZ = elCz - elD * 0.25;
+    const baseRightZ = elCz + elD * 0.25;
+    const leftLeaf = new THREE.Mesh(landingDoorGeo, mats.machinedSteel);
+    const rightLeaf = new THREE.Mesh(landingDoorGeo, mats.machinedSteel);
+    leftLeaf.position.set(el.localMinX + 0.12, floor.elevationY + 1.38, baseLeftZ);
+    rightLeaf.position.set(el.localMinX + 0.12, floor.elevationY + 1.38, baseRightZ);
+    interiorGroup.add(leftLeaf, rightLeaf);
+    landingDoors.push({ floorIndex: floor.index, leftLeaf, rightLeaf, baseLeftZ, baseRightZ });
+  }
+
   for (const fl of spec.floors) {
     const callBtn = addScaledBox(
       interiorGroup,
@@ -2073,6 +2090,7 @@ export function buildMegabuildingInterior(
       cabGroup,
       doorLeft,
       doorRight,
+      landingDoors,
     },
     interactableMeshes,
     displayHandles,
