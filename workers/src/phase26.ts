@@ -1636,6 +1636,11 @@ export async function handlePhase26WorkerRoute(
     if (!auth.user) return auth.response;
     const project = await getProjectBySlug(decodeURIComponent(discReactMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const membershipRole = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+    if (project.is_draft === 1 && !membershipRole && !isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     const discussionId = decodeURIComponent(discReactMatch[2]);
     const disc = await env.DB.prepare(
       `SELECT id FROM project_discussions WHERE id = ? AND project_id = ?`
@@ -1780,6 +1785,11 @@ export async function handlePhase26WorkerRoute(
     if (!auth.user) return auth.response;
     const project = await getProjectBySlug(decodeURIComponent(onboardingToggleMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const membershipRole = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+    if (project.is_draft === 1 && !membershipRole && !isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     const itemId = decodeURIComponent(onboardingToggleMatch[2]);
     try {
       const item = await env.DB.prepare(
@@ -2704,6 +2714,11 @@ export async function handlePhase26WorkerRoute(
     if (!auth.user) return auth.response;
     const project = await getProjectBySlug(decodeURIComponent(taskWatchMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const membershipRole = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+    if (project.is_draft === 1 && !membershipRole && !isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     const taskId = decodeURIComponent(taskWatchMatch[2]);
     const task = await env.DB.prepare('SELECT id FROM project_tasks WHERE id = ? AND project_id = ?')
       .bind(taskId, project.id)
