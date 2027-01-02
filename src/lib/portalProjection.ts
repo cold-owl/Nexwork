@@ -284,3 +284,100 @@ export function easePortalExpansion(t: number): number {
   const x = Math.max(0, Math.min(1, t));
   return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 }
+
+export type PortalVisualPhase =
+  | 'idle'
+  | 'preparing'
+  | 'approaching'
+  | 'expanding'
+  | 'open'
+  | 'collapsing'
+  | 'returning'
+  | 'cancelled';
+
+export interface PortalVisualMetrics {
+  panelOpacity: number;
+  veilOpacity: number;
+  expandT: number;
+  shrinkT: number;
+}
+
+/**
+ * Computes continuous, step-free opacity & veil metrics for `PortalTransitionLayer`.
+ * Guarantees smooth handoffs across:
+ *   preparing (0.16) -> approaching (0.16..0.60) -> expanding (0.60..1.0 -> fade to 0)
+ *   collapsing (0 -> 0.96 continuously, no drop at 0.15) -> returning (0.48 -> 0).
+ */
+export function computePortalVisualMetrics(params: {
+  state: PortalVisualPhase;
+  progress: number;
+  reducedMotion: boolean;
+  routeReady: boolean;
+}): PortalVisualMetrics {
+  const p = Math.max(0, Math.min(1, Number.isFinite(params.progress) ? params.progress : 0));
+
+  if (params.state === 'idle' || params.state === 'open' || params.state === 'cancelled') {
+    return { panelOpacity: 0, veilOpacity: 0, expandT: 0, shrinkT: 0 };
+  }
+
+  if (params.reducedMotion) {
+    const fade = params.state === 'expanding' ? Math.sin(p * Math.PI) : 0.85;
+    return {
+      panelOpacity: Math.max(0, Math.min(1, fade)),
+      veilOpacity: Math.max(0, Math.min(1, fade * 0.45)),
+      expandT: 1,
+      shrinkT: 0,
+    };
+  }
+
+  if (params.state === 'preparing') {
+    return { panelOpacity: 0.16, veilOpacity: 0, expandT: 0, shrinkT: 0 };
+  }
+
+  if (params.state === 'approaching') {
+    return {
+      panelOpacity: 0.16 + p * 0.44,
+      veilOpacity: p * 0.22,
+      expandT: 0,
+      shrinkT: 0,
+    };
+  }
+
+  if (params.state === 'expanding') {
+    const expandT = Math.min(1, p / 0.72);
+    const fadeOut = params.routeReady
+      ? p >= 1
+        ? 0
+        : p > 0.78
+          ? Math.max(0, 1 - (p - 0.78) / 0.22)
+          : 1
+      : 1;
+    return {
+      panelOpacity: Math.max(0, (0.6 + expandT * 0.4) * fadeOut),
+      veilOpacity: Math.max(0, (0.22 + expandT * 0.63) * fadeOut),
+      expandT,
+      shrinkT: 0,
+    };
+  }
+
+  if (params.state === 'collapsing') {
+    const shrinkT = easePortalExpansion(Math.max(0, Math.min(1, 1 - p)));
+    // Continuous ramp up to 0.96 with zero discontinuity at p = 0.15
+    const ramp = p >= 0.15 ? 0.96 : (p / 0.15) * 0.96;
+    return {
+      panelOpacity: Math.max(0, ramp),
+      veilOpacity: Math.max(0, p * 0.45),
+      expandT: 0,
+      shrinkT,
+    };
+  }
+
+  // returning
+  return {
+    panelOpacity: Math.max(0, (1 - p) * 0.48),
+    veilOpacity: 0,
+    expandT: 0,
+    shrinkT: 0,
+  };
+}
+

@@ -6,8 +6,8 @@ import {
 } from '../../lib/portalTransitionController';
 import {
   computeFallbackPortalRect,
+  computePortalVisualMetrics,
   createEmptyProjectedRect,
-  easePortalExpansion,
   interpolatePortalRect,
   type ProjectedRect,
   type ViewportBounds,
@@ -66,6 +66,13 @@ export function PortalTransitionLayer() {
           ? latestRectRef.current
           : computeFallbackPortalRect(vp, interpRectRef.current);
 
+      const metrics = computePortalVisualMetrics({
+        state,
+        progress,
+        reducedMotion,
+        routeReady: routeReadyRef.current,
+      });
+
       if (state === 'idle' || state === 'open' || state === 'cancelled') {
         panel.style.opacity = '0';
         veil.style.opacity = '0';
@@ -77,9 +84,8 @@ export function PortalTransitionLayer() {
         panel.style.top = `${vp.top}px`;
         panel.style.width = `${vp.width}px`;
         panel.style.height = `${vp.height}px`;
-        const fade = state === 'expanding' ? Math.sin(progress * Math.PI) : 0.85;
-        panel.style.opacity = fade.toFixed(3);
-        veil.style.opacity = (fade * 0.45).toFixed(3);
+        panel.style.opacity = metrics.panelOpacity.toFixed(3);
+        veil.style.opacity = metrics.veilOpacity.toFixed(3);
         return;
       }
 
@@ -88,9 +94,8 @@ export function PortalTransitionLayer() {
         panel.style.top = `${src.top}px`;
         panel.style.width = `${src.width}px`;
         panel.style.height = `${src.height}px`;
-        const alpha = state === 'preparing' ? 0.16 : 0.18 + progress * 0.42;
-        panel.style.opacity = alpha.toFixed(3);
-        veil.style.opacity = (progress * 0.22).toFixed(3);
+        panel.style.opacity = metrics.panelOpacity.toFixed(3);
+        veil.style.opacity = metrics.veilOpacity.toFixed(3);
         return;
       }
 
@@ -98,32 +103,29 @@ export function PortalTransitionLayer() {
         // 0..0.72 expands smoothly from projected display bounds to full workspace;
         // 0.78..1.0 gently fades away ONLY once the actual destination route is ready,
         // holding opaque while Suspense/chunk loading completes.
-        const expandT = Math.min(1, progress / 0.72);
-        const eased = easePortalExpansion(expandT);
+        const eased =
+          metrics.expandT < 0.5
+            ? 4 * metrics.expandT * metrics.expandT * metrics.expandT
+            : 1 - Math.pow(-2 * metrics.expandT + 2, 3) / 2;
         const r = interpolatePortalRect(src, vp, eased, interpRectRef.current);
         panel.style.left = `${r.left}px`;
         panel.style.top = `${r.top}px`;
         panel.style.width = `${r.width}px`;
         panel.style.height = `${r.height}px`;
-        const fadeOut =
-          routeReadyRef.current && progress > 0.78 ? 1 - (progress - 0.78) / 0.22 : 1;
-        const opacity = (0.76 + expandT * 0.24) * fadeOut;
-        panel.style.opacity = Math.max(0, opacity).toFixed(3);
-        veil.style.opacity = Math.max(0, 0.3 + (expandT * 0.55 - (1 - fadeOut) * 0.85)).toFixed(3);
+        panel.style.opacity = metrics.panelOpacity.toFixed(3);
+        veil.style.opacity = metrics.veilOpacity.toFixed(3);
         return;
       }
 
       if (state === 'collapsing') {
-        // Reverse expansion: quickly mask workspace, then shrink smoothly into projected display bounds
-        const shrinkT = easePortalExpansion(Math.max(0, Math.min(1, 1 - progress)));
-        const r = interpolatePortalRect(src, vp, 1 - shrinkT, interpRectRef.current);
+        // Reverse expansion: continuously mask workspace, then shrink smoothly into projected display bounds
+        const r = interpolatePortalRect(src, vp, 1 - metrics.shrinkT, interpRectRef.current);
         panel.style.left = `${r.left}px`;
         panel.style.top = `${r.top}px`;
         panel.style.width = `${r.width}px`;
         panel.style.height = `${r.height}px`;
-        const alpha = progress > 0.15 ? 0.96 : progress / 0.15;
-        panel.style.opacity = Math.max(0, alpha).toFixed(3);
-        veil.style.opacity = Math.max(0, progress * 0.45).toFixed(3);
+        panel.style.opacity = metrics.panelOpacity.toFixed(3);
+        veil.style.opacity = metrics.veilOpacity.toFixed(3);
         return;
       }
 
@@ -132,13 +134,18 @@ export function PortalTransitionLayer() {
         panel.style.top = `${src.top}px`;
         panel.style.width = `${src.width}px`;
         panel.style.height = `${src.height}px`;
-        const alpha = Math.max(0, (1 - progress) * 0.48);
-        panel.style.opacity = alpha.toFixed(3);
-        veil.style.opacity = '0';
+        panel.style.opacity = metrics.panelOpacity.toFixed(3);
+        veil.style.opacity = metrics.veilOpacity.toFixed(3);
       }
     };
 
-    let stateRafId = 0;
+    // Apply initial snapshot synchronously so mount never flashes at 0x0 / opacity 0.
+    const initial = portalTransitionController.getSnapshot();
+    if (initial.originRect?.valid) {
+      latestRectRef.current = { ...initial.originRect };
+    }
+    applyGeometry(initial.state, initial.progress, initial.reducedMotion);
+
     const unsubState = portalTransitionController.subscribe((next) => {
       stateRef.current = next.state;
       progressRef.current = next.progress;
@@ -147,21 +154,10 @@ export function PortalTransitionLayer() {
       if (next.originRect?.valid) {
         latestRectRef.current = { ...next.originRect };
       }
-      if (next.state === 'idle' || next.state === 'open' || next.state === 'cancelled') {
-        if (stateRafId) {
-          cancelAnimationFrame(stateRafId);
-          stateRafId = 0;
-        }
-        applyGeometry(next.state, next.progress, next.reducedMotion);
-        setSnap(next);
-        return;
-      }
+      // Apply geometry synchronously BEFORE React reveals/hides the surface to eliminate
+      // the 1-frame stale opacity/bounds flash when transitioning between phases.
+      applyGeometry(next.state, next.progress, next.reducedMotion);
       setSnap(next);
-      if (stateRafId) cancelAnimationFrame(stateRafId);
-      stateRafId = requestAnimationFrame(() => {
-        stateRafId = 0;
-        applyGeometry(next.state, next.progress, next.reducedMotion);
-      });
     });
 
     const unsubRect = portalTransitionController.onRectUpdate((rect) => {
@@ -182,7 +178,6 @@ export function PortalTransitionLayer() {
     window.addEventListener('resize', onResize);
 
     return () => {
-      if (stateRafId) cancelAnimationFrame(stateRafId);
       unsubState();
       unsubRect();
       unsubProgress();

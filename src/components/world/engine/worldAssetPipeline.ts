@@ -190,26 +190,32 @@ export function applyTextureBudget(
   },
 ): void {
   const tier = ASSET_TIER_BUDGETS[opts.profileId];
-  const useMipmaps = opts.allowMipmapsOverride ?? tier.allowMipmaps;
+  const isCompressed = (tex as THREE.CompressedTexture).isCompressedTexture === true;
+  const hasMipChain = Array.isArray(tex.mipmaps) && tex.mipmaps.length > 1;
+  // Never ask WebGL to generate mipmaps for compressed (e.g. KTX2) textures;
+  // sampling a mipmapped filter without a complete mip chain makes the texture incomplete.
+  const requestedMipmaps = opts.allowMipmapsOverride ?? tier.allowMipmaps;
+  const useGenerateMipmaps = isCompressed ? false : requestedMipmaps;
+  const useMipmapFilter = isCompressed ? hasMipChain : requestedMipmaps;
   const rawAnisotropy = resolveAnisotropyForTier(
     opts.profileId,
     opts.rendererMaxAnisotropy,
     opts.assetMaxAnisotropy,
   );
   const nextAnisotropy = opts.isSoftwareGl ? 1 : rawAnisotropy;
-  const nextMinFilter = useMipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+  const nextMinFilter = useMipmapFilter ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   const nextMagFilter = THREE.LinearFilter;
   const nextColorSpace =
     opts.colorSpace === 'srgb' ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   const changed =
     tex.anisotropy !== nextAnisotropy ||
-    tex.generateMipmaps !== useMipmaps ||
+    tex.generateMipmaps !== useGenerateMipmaps ||
     tex.minFilter !== nextMinFilter ||
     tex.magFilter !== nextMagFilter ||
     tex.colorSpace !== nextColorSpace;
   if (!changed) return;
   tex.anisotropy = nextAnisotropy;
-  tex.generateMipmaps = useMipmaps;
+  tex.generateMipmaps = useGenerateMipmaps;
   tex.minFilter = nextMinFilter;
   tex.magFilter = nextMagFilter;
   tex.colorSpace = nextColorSpace;
@@ -1068,17 +1074,19 @@ export function createWorldAssetPipeline(
       if (spec.category === 'lightmap') {
         tex.channel = 1;
       }
+      const effectiveColorSpace: WorldAssetColorSpace =
+        spec.category === 'lightmap' ? 'linear' : spec.colorSpace;
       applyTextureBudget(tex, {
         profileId,
         rendererMaxAnisotropy: maxAnisotropy,
-        colorSpace: spec.category === 'lightmap' ? 'linear' : spec.colorSpace,
+        colorSpace: effectiveColorSpace,
         assetMaxAnisotropy: spec.budget.maxAnisotropy,
         allowMipmapsOverride: spec.budget.mipmaps ?? tier.allowMipmaps,
       });
       warmTextureEntries.set(spec.id, [
         {
           tex,
-          colorSpace: spec.colorSpace,
+          colorSpace: effectiveColorSpace,
           assetMaxAnisotropy: spec.budget.maxAnisotropy,
           allowMipmapsOverride: spec.budget.mipmaps ?? tier.allowMipmaps,
         },

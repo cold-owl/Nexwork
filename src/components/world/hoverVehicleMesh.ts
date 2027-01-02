@@ -73,6 +73,7 @@ export interface HoverVehicleRig {
   getAppearance(): VehicleAppearance;
   getDebugState(): HoverVehicleDebugState;
   update(input: HoverVehicleUpdate): void;
+  refreshAfterContextRestore?(): void;
   dispose(): void;
 }
 
@@ -1599,6 +1600,12 @@ export function createHoverVehicle(): HoverVehicleRig {
       boostGlowMat.color.copy(cCore).lerp(cWhite, smoothBoost * 0.42);
       exhaustHaloMat.opacity = clamp(0.50 + smoothSpeed * 0.26 + smoothBoost * 0.30 + breath * 0.5, 0.38, 0.94);
       canopyMat.emissiveIntensity = 0.24 + smoothSpeed * 0.16 + smoothBoost * 0.10;
+    },
+    refreshAfterContextRestore() {
+      if (disposed) return;
+      for (const tex of textures) {
+        tex.needsUpdate = true;
+      }
     },
     dispose() {
       if (disposed) return;

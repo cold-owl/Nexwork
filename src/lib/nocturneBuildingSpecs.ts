@@ -1844,10 +1844,21 @@ export function locatePlayerInWorld(
           lz >= r.minZ &&
           lz <= r.maxZ,
       );
-      const atriumFallback = b.rooms.find(
-        (r) => r.floorIndex === 0 && r.id === `${b.districtId}:r:atrium`,
-      );
+      const atriumFallback =
+        floorIdx === 0
+          ? b.rooms.find(
+              (r) => r.floorIndex === 0 && r.id === `${b.districtId}:r:atrium`,
+            )
+          : undefined;
       const dMeta = MASTERPLAN_DISTRICTS.find((d) => d.id === b.districtId)!;
+      const fallbackRoomId =
+        floorIdx === 0
+          ? atriumFallback?.id ?? `${b.districtId}:r:atrium`
+          : `${b.districtId}:f${floorIdx}:concourse`;
+      const fallbackRoomName =
+        floorIdx === 0
+          ? atriumFallback?.name ?? b.rooms.find((r) => r.floorIndex === 0)?.name ?? null
+          : `${floorObj.label} Concourse`;
       return {
         districtId: b.districtId,
         districtName: dMeta.name,
@@ -1855,8 +1866,8 @@ export function locatePlayerInWorld(
         buildingName: b.name,
         floorIndex: floorIdx,
         floorLabel: floorObj.label,
-        roomId: room?.id ?? atriumFallback?.id ?? `${b.districtId}:r:atrium`,
-        roomName: room?.name ?? atriumFallback?.name ?? b.rooms[0]?.name ?? null,
+        roomId: room?.id ?? fallbackRoomId,
+        roomName: room?.name ?? fallbackRoomName,
         insideBuilding: true,
         nearPlaza: false,
       };
@@ -1884,3 +1895,45 @@ export function locatePlayerInWorld(
     nearPlaza,
   };
 }
+
+export const INTERIOR_EXIT_HYSTERESIS_HORIZONTAL_M = 1.2;
+export const INTERIOR_EXIT_HYSTERESIS_VERTICAL_M = 1.5;
+
+/**
+ * Stabilizes building interior/exterior occupancy near doorway thresholds.
+ * Entering a building uses the exact footprint from `locatePlayerInWorld`.
+ * Exiting an already-active building requires stepping past a small margin
+ * (1.2m horizontal, 1.5m vertical) or entering a different building, preventing
+ * rapid `FIRST_PERSON_INTERIOR` <-> `BUILDING_OVERVIEW` camera/HUD thrashing.
+ */
+export function resolveInteriorOccupancyWithHysteresis(params: {
+  worldX: number;
+  feetY: number;
+  worldZ: number;
+  currentActiveDistrictId: MasterplanDistrictId | null;
+  located: { insideBuilding: boolean; districtId: MasterplanDistrictId };
+  horizontalMarginM?: number;
+  verticalMarginM?: number;
+}): MasterplanDistrictId | null {
+  if (params.located.insideBuilding) {
+    return params.located.districtId;
+  }
+  const activeId = params.currentActiveDistrictId;
+  if (!activeId) return null;
+
+  const building = MEGABUILDING_SPECS.find((b) => b.districtId === activeId);
+  if (!building) return null;
+
+  const hMargin = params.horizontalMarginM ?? INTERIOR_EXIT_HYSTERESIS_HORIZONTAL_M;
+  const vMargin = params.verticalMarginM ?? INTERIOR_EXIT_HYSTERESIS_VERTICAL_M;
+  const lx = Math.abs(params.worldX - building.worldCenterX);
+  const lz = Math.abs(params.worldZ - building.worldCenterZ);
+  const stillWithinMargin =
+    lx <= building.widthM * 0.5 + hMargin &&
+    lz <= building.depthM * 0.5 + hMargin &&
+    params.feetY >= -0.5 - vMargin &&
+    params.feetY <= building.shellHeightM + 2 + vMargin;
+
+  return stillWithinMargin ? activeId : null;
+}
+

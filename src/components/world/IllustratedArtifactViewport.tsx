@@ -242,12 +242,16 @@ export function IllustratedArtifactViewport({
       }
       gl2.flush();
       const poll = () => {
-        if (disposed) {
-          gl2.deleteSync(sync);
+        if (disposed || glLost || (typeof gl2.isContextLost === 'function' && gl2.isContextLost())) {
+          try {
+            gl2.deleteSync(sync);
+          } catch {
+            // Context already lost
+          }
           return;
         }
         const status = gl2.getSyncParameter(sync, gl2.SYNC_STATUS);
-        if (status === gl2.SIGNALED) {
+        if (status === gl2.SIGNALED || status === null) {
           gl2.deleteSync(sync);
           timerId = window.setTimeout(() => next(performance.now()), 42);
         } else {
@@ -335,6 +339,7 @@ export function IllustratedArtifactViewport({
         activeArtifact = null;
       }
       kit.dispose();
+      renderer.renderLists.dispose();
       renderer.dispose();
       container.innerHTML = '';
     };

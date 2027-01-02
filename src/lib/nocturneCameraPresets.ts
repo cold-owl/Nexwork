@@ -204,6 +204,99 @@ export function clampLocalCameraToRoom(
   return { x, y, z };
 }
 
+const PRESET_CLEAR_RADIUS_M = 0.52;
+
+function getFurnitureWorldHalfExtents(f: CompositionFurniturePlacement): { hw: number; hd: number } {
+  const rot = f.rotationY ?? 0;
+  const c = Math.abs(Math.cos(rot));
+  const s = Math.abs(Math.sin(rot));
+  return {
+    hw: (f.w * c + f.d * s) * 0.5,
+    hd: (f.w * s + f.d * c) * 0.5,
+  };
+}
+
+function overlapsCollidingFurniture(
+  comp: RoomCompositionSpec,
+  x: number,
+  z: number,
+  radius = PRESET_CLEAR_RADIUS_M,
+): boolean {
+  const floorY = comp.dimensions.floorY;
+  const playerMinY = floorY + 0.25;
+  const playerMaxY = floorY + 1.72;
+  for (const f of comp.furniture) {
+    if (!f.collides) continue;
+    const fMinY = floorY + (f.baseY ?? 0);
+    const fMaxY = fMinY + f.h;
+    if (fMaxY <= playerMinY || fMinY >= playerMaxY) continue;
+    const { hw, hd } = getFurnitureWorldHalfExtents(f);
+    const cx = clamp(x, f.x - hw, f.x + hw);
+    const cz = clamp(z, f.z - hd, f.z + hd);
+    const dx = x - cx;
+    const dz = z - cz;
+    if (dx * dx + dz * dz < radius * radius) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Clamp a preset camera/player spawn inside room walls and, if it collides with
+ * any furniture AABB, deterministically nudge it to the nearest clear aisle position.
+ * Already-clear positions are returned completely unchanged.
+ */
+function resolveClearPresetPos(
+  comp: RoomCompositionSpec,
+  pos: Vec3,
+  inwardDir: number,
+  enforceHudStandoff = true,
+): Vec3 {
+  const base = clampLocalCameraToRoom(comp, pos, enforceHudStandoff);
+  if (!overlapsCollidingFurniture(comp, base.x, base.z)) {
+    return base;
+  }
+
+  // First try stepping along the room's primary depth axis (preferring inward toward open aisle)
+  const stepOffsets = [0.6, 1.0, 1.4, 1.9, 2.5, 3.2, 4.0, 5.0, 6.0];
+  for (const dist of stepOffsets) {
+    const candidates: Array<[number, number]> = [
+      [base.x, base.z + inwardDir * dist],
+      [base.x, base.z - inwardDir * dist],
+      [base.x + dist, base.z],
+      [base.x - dist, base.z],
+      [base.x + dist * 0.7, base.z + inwardDir * dist * 0.7],
+      [base.x - dist * 0.7, base.z + inwardDir * dist * 0.7],
+      [base.x + dist * 0.7, base.z - inwardDir * dist * 0.7],
+      [base.x - dist * 0.7, base.z - inwardDir * dist * 0.7],
+    ];
+    for (const [cx, cz] of candidates) {
+      const clamped = clampLocalCameraToRoom(comp, { x: cx, y: base.y, z: cz }, enforceHudStandoff);
+      if (!overlapsCollidingFurniture(comp, clamped.x, clamped.z)) {
+        return clamped;
+      }
+    }
+  }
+
+  // Fallback fine grid scan across room aisle centered on desired position
+  let best: Vec3 = base;
+  let bestDistSq = Infinity;
+  const { minX, maxX, minZ, maxZ } = comp.dimensions;
+  for (let gx = minX + WALL_MARGIN_M; gx <= maxX - WALL_MARGIN_M; gx += 0.85) {
+    for (let gz = minZ + WALL_MARGIN_M; gz <= maxZ - WALL_MARGIN_M; gz += 0.85) {
+      const candidate = clampLocalCameraToRoom(comp, { x: gx, y: base.y, z: gz }, enforceHudStandoff);
+      if (overlapsCollidingFurniture(comp, candidate.x, candidate.z)) continue;
+      const dSq = (candidate.x - base.x) ** 2 + (candidate.z - base.z) ** 2;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = candidate;
+      }
+    }
+  }
+  return best;
+}
+
 /**
  * Derive all 6 distinct cinematic camera presets strictly from the room's composition spec.
  * Preserves Phase 1's exact pixel-aligned CSS3D wall pose for `pd-discovery-gallery`.
@@ -229,18 +322,18 @@ export function buildRoomCameraPresets(
 
   // 1. Wide architectural establishing shot from the far diagonal corner
   const estSideX = latSign * Math.min(widthM * 0.34, 8.2);
-  const estCam = clampLocalCameraToRoom(comp, {
+  const estCam = resolveClearPresetPos(comp, {
     x: roomCx + estSideX,
     y: floorY + Math.min(2.15, comp.dimensions.heightM * 0.44),
     z: doorZ - inwardDir * 0.65,
-  }, !isAtrium);
+  }, inwardDir, !isAtrium);
 
   // 2. Room-entry doorway threshold shot guiding the eye inward onto the wall HUD
-  const entryCam = clampLocalCameraToRoom(comp, {
+  const entryCam = resolveClearPresetPos(comp, {
     x: isLivePortalRoom ? hudX + 1.8 : roomCx - latSign * Math.min(1.4, widthM * 0.1),
     y: floorY + 1.68,
     z: doorZ - inwardDir * 0.35,
-  }, !isAtrium);
+  }, inwardDir, !isAtrium);
 
   // 3. Crisp HUD presentation shot framing the entire wall display + architectural context
   const idealHudDist = isAtrium
@@ -252,31 +345,32 @@ export function buildRoomCameraPresets(
   const hudCam: Vec3 = isLivePortalRoom
     ? { x: -25.6, y: 1.64, z: -34.75 }
     : isAtrium
-      ? clampLocalCameraToRoom(comp, {
+      ? resolveClearPresetPos(comp, {
           x: hudX + latSign * 1.4,
           y: floorY + 1.78,
           z: hudZ + inwardDir * idealHudDist,
-        }, false)
-      : clampLocalCameraToRoom(comp, {
+        }, inwardDir, false)
+      : resolveClearPresetPos(comp, {
           x: comp.cameraPose.camLocal.x,
           y: comp.cameraPose.camLocal.y,
           z: isNorth
             ? Math.max(comp.cameraPose.camLocal.z, hudZ + idealHudDist)
             : Math.min(comp.cameraPose.camLocal.z, hudZ - idealHudDist),
-        });
+        }, inwardDir, true);
   const hudLook: Vec3 = isLivePortalRoom
     ? { x: -25.6, y: 1.98, z: hudZ }
     : { x: comp.cameraPose.lookLocal.x, y: comp.cameraPose.lookLocal.y, z: hudZ };
 
   // 4. Workstation close-up angled cleanly beside the desk/console keeping the HUD visible behind
   const wsOffsetSide = -latSign * Math.min(2.05, Math.max(1.25, ws.w * 0.65));
-  const wsCam = clampLocalCameraToRoom(
+  const wsCam = resolveClearPresetPos(
     comp,
     {
       x: ws.x + wsOffsetSide,
       y: floorY + 1.54,
       z: ws.z + inwardDir * Math.max(2.3, ws.d * 1.45),
     },
+    inwardDir,
     true,
   );
   const wsLook: Vec3 = {
@@ -294,24 +388,26 @@ export function buildRoomCameraPresets(
   const inspToCenterZ = ((minZ + maxZ) * 0.5) - inspObjPos.z;
   const inspLen = Math.hypot(inspToCenterX, inspToCenterZ) || 1;
   const inspDist = targetObj ? Math.max(3.1, Math.min(5.2, Math.max(targetObj.w, targetObj.d) * 1.35 + 1.8)) : 3.8;
-  const inspCam = clampLocalCameraToRoom(
+  const inspCam = resolveClearPresetPos(
     comp,
     {
       x: inspObjPos.x + (inspToCenterX / inspLen) * inspDist,
       y: floorY + 1.62,
       z: inspObjPos.z + (inspToCenterZ / inspLen) * inspDist,
     },
+    inwardDir,
     false,
   );
 
   // 6. Exit & return shot positioned near the workstation facing back out through the doorway
-  const exitCam = clampLocalCameraToRoom(
+  const exitCam = resolveClearPresetPos(
     comp,
     {
       x: hudX + latSign * 1.2,
       y: floorY + 1.68,
       z: hudZ + inwardDir * Math.min(depthM * 0.48, 6.2),
     },
+    inwardDir,
     true,
   );
   const exitLook: Vec3 = {

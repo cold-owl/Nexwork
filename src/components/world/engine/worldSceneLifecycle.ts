@@ -133,6 +133,8 @@ export interface WorldEnvCache {
   pruneTo: (keepTod: 'day' | 'evening' | 'night') => number;
   getStats: () => { hits: number; builds: number; cachedCount: number; estimatedBytes: number; prunedCount: number };
   clear: () => void;
+  /** Release cached target references after WebGL context loss without invoking gl.delete* on stale handles. */
+  dropAfterContextLoss: () => void;
   dispose: () => void;
 }
 
@@ -201,6 +203,10 @@ export function createWorldEnvCache(renderer: THREE.WebGLRenderer): WorldEnvCach
     targets.clear();
   };
 
+  const dropAfterContextLoss = () => {
+    targets.clear();
+  };
+
   return {
     getOrBuild,
     getCachedModes: () => Array.from(targets.keys()),
@@ -214,6 +220,7 @@ export function createWorldEnvCache(renderer: THREE.WebGLRenderer): WorldEnvCach
       prunedCount,
     }),
     clear,
+    dropAfterContextLoss,
     dispose: clear,
   };
 }

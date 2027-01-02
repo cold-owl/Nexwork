@@ -165,6 +165,7 @@ function LandingPage() {
                 spec={WORLD_WAYSTONE_ARTIFACT}
                 size={72}
                 label="Interactive 3D Draftwork Waystone"
+                deferWebGL={full3DEligible && lifecycle === 'loading'}
               />
             </div>
             <div className="min-w-0">

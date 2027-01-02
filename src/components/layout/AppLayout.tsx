@@ -94,12 +94,15 @@ const CustomizationPanel = lazy(() =>
 const SpatialWorldOverlay = lazy(() =>
   import('../world/SpatialWorldOverlay').then((module) => ({ default: module.SpatialWorldOverlay })),
 );
-const ArchitecturalRoomStage = lazy(() =>
-  import('../world/ArchitecturalRoomStage').then((module) => ({ default: module.ArchitecturalRoomStage })),
-);
-const AdaptiveWorkspaceHost = lazy(() =>
-  import('../world/AdaptiveWorkspaceHost').then((module) => ({ default: module.AdaptiveWorkspaceHost })),
-);
+const loadArchitecturalRoomStage = () =>
+  import('../world/ArchitecturalRoomStage').then((module) => ({ default: module.ArchitecturalRoomStage }));
+const loadAdaptiveWorkspaceHost = () =>
+  import('../world/AdaptiveWorkspaceHost').then((module) => ({ default: module.AdaptiveWorkspaceHost }));
+const loadPortalTransitionLayer = () =>
+  import('../world/PortalTransitionLayer').then((module) => ({ default: module.PortalTransitionLayer }));
+
+const ArchitecturalRoomStage = lazy(() => loadArchitecturalRoomStage());
+const AdaptiveWorkspaceHost = lazy(() => loadAdaptiveWorkspaceHost());
 const NocturneCollaborationPanel = lazy(() =>
   import('../world/NocturneCollaborationPanel').then((module) => ({ default: module.NocturneCollaborationPanel })),
 );
@@ -112,9 +115,7 @@ const UniversalRoomHud = lazy(() =>
 const HomeFirstVisitGuide = lazy(() =>
   import('../world/HomeFirstVisitGuide').then((module) => ({ default: module.HomeFirstVisitGuide })),
 );
-const PortalTransitionLayer = lazy(() =>
-  import('../world/PortalTransitionLayer').then((module) => ({ default: module.PortalTransitionLayer })),
-);
+const PortalTransitionLayer = lazy(() => loadPortalTransitionLayer());
 
 class WorldErrorBoundary extends Component<
   { fallback: ReactNode; children: ReactNode },
@@ -796,7 +797,24 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
       portalSnap.state === 'expanding' ||
       portalSnap.state === 'collapsing' ||
       portalSnap.state === 'returning');
-  const showRoomStage = presentationSlot === 'adaptive-workspace' && !portalActive;
+  // Preload lightweight shell transition modules so first navigation or portal click
+  // never hits an empty <Suspense fallback={null}> blank frame.
+  useEffect(() => {
+    void loadAdaptiveWorkspaceHost();
+    void loadArchitecturalRoomStage();
+    if (physicalWorldEligible) {
+      void loadPortalTransitionLayer();
+    }
+  }, [physicalWorldEligible]);
+  // Reveal the real workspace underneath the portal fade-out once the route is ready
+  // so there is zero gap flash back to the raw 3D world before snapping visible.
+  const portalRevealingWorkspace =
+    physicalWorldEligible &&
+    portalSnap.state === 'expanding' &&
+    portalSnap.routeReady &&
+    portalSnap.progress >= 0.78;
+  const showRoomStage =
+    presentationSlot === 'adaptive-workspace' && (!portalActive || portalRevealingWorkspace);
   const showNotice = !spatialLocation.isAdmin && !hudHidden && Boolean(notice && notice.id !== dismissedId);
   const panelAccent =
     spatialTheme.accentHex ||
@@ -1182,25 +1200,25 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
           </Suspense>
         ) : null}
 
-        {/* Phase 3 Adaptive Workspace Host (kept mounted on room-stage routes while exploring so form values, editor state, and scrollTop survive) */}
-        {!isHomeHub && !isProjectSanctuary ? (
-          <Suspense fallback={null}>
-            <AdaptiveWorkspaceHost
-              isVisible={showRoomStage}
-              layout={workspaceLayout}
-              viewport={adaptiveViewport}
-              identity={workspaceIdentity}
-              districtLabel={currentDistrict.label}
-              masterplanDistrict={currentMasterplanDistrict}
-              spatialPresentation={presentation}
-              portalState={physicalWorldEligible ? portalSnap.state : 'idle'}
-              explicitFocus={focusMode}
-              onToggleExplicitFocus={toggleFocusMode}
-              onReturnToWorld={handleReturnToWorld}
-              onCancelPortal={handleCancelPortal}
-              portalActive={portalActive}
-              shouldFocusOnOpen={physicalWorldEligible && workspaceIdentity.source === 'portal' && portalSnap.state === 'open'}
-            >
+        {/* Phase 3 Adaptive Workspace Host (kept persistently mounted across routes to prevent host remount flashes; children only mount on workspace routes to avoid double-mounting home/sanctuary) */}
+        <Suspense fallback={null}>
+          <AdaptiveWorkspaceHost
+            isVisible={!isHomeHub && !isProjectSanctuary && showRoomStage}
+            layout={workspaceLayout}
+            viewport={adaptiveViewport}
+            identity={workspaceIdentity}
+            districtLabel={currentDistrict.label}
+            masterplanDistrict={currentMasterplanDistrict}
+            spatialPresentation={presentation}
+            portalState={physicalWorldEligible ? portalSnap.state : 'idle'}
+            explicitFocus={focusMode}
+            onToggleExplicitFocus={toggleFocusMode}
+            onReturnToWorld={handleReturnToWorld}
+            onCancelPortal={handleCancelPortal}
+            portalActive={portalActive}
+            shouldFocusOnOpen={physicalWorldEligible && workspaceIdentity.source === 'portal' && portalSnap.state === 'open'}
+          >
+            {!isHomeHub && !isProjectSanctuary ? (
               <ArchitecturalRoomStage
                 districtId={currentMasterplanDistrict}
                 bayLabel={spatialTheme.bayLabel}
@@ -1214,9 +1232,9 @@ function SpatialWorldShell({ children }: { children: ReactNode }) {
               >
                 {children}
               </ArchitecturalRoomStage>
-            </AdaptiveWorkspaceHost>
-          </Suspense>
-        ) : null}
+            ) : null}
+          </AdaptiveWorkspaceHost>
+        </Suspense>
       </div>
     </FocusModeContext.Provider>
   );

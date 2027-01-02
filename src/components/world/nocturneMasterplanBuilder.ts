@@ -2087,6 +2087,7 @@ function buildCivicEntrancePlaza(
     roughness: 0.14,
     metalness: 0.3,
     transparent: true,
+    depthWrite: false,
     opacity: 0.9,
   });
   disposables.push(holoTex, holoMat);

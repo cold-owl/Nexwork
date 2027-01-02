@@ -85,6 +85,7 @@ import {
   resolveArchitecturalPbrTextureSize,
   resolveRenderTierPath,
   resolveShadowExtentForTier,
+  resolveShadowFilterConfig,
   resolveWorldGraphicsPreset,
   shouldUpdateShadowMap,
 } from './engine/renderProfile';
@@ -240,6 +241,7 @@ import {
   getBuildingExteriorExitSpawnWorld,
   getPlazaSpawnWorld,
   locatePlayerInWorld,
+  resolveInteriorOccupancyWithHysteresis,
   type WorldBuildingInteractable,
 } from '../../lib/nocturneBuildingSpecs';
 import {
@@ -460,8 +462,21 @@ function SpatialWorldCanvas() {
     taskRegionLabelRefs,
   } = useWorldCanvas();
   const [contextLost, setContextLost] = useState(false);
+  const [loadingMapMounted, setLoadingMapMounted] = useState(() => !worldReady);
+
+  useEffect(() => {
+    if (!worldReady) {
+      setLoadingMapMounted(true);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setLoadingMapMounted(false);
+    }, 340);
+    return () => window.clearTimeout(timer);
+  }, [worldReady]);
 
   const themeRef = useRef(theme);
+  const prevThemeRef = useRef(theme);
   const authRef = useRef(user);
   const tierRef = useRef(tierConfig);
   const detectedTierRef = useRef(detectedTier);
@@ -564,6 +579,10 @@ function SpatialWorldCanvas() {
   }, [worldRetrySeq]);
 
   useEffect(() => {
+    // Only sync palette/time-of-day when theme actually changes after mount so a
+    // user's saved timeOfDay (e.g. day in dark theme) never flashes on startup.
+    if (prevThemeRef.current === theme) return;
+    prevThemeRef.current = theme;
     applyThemeRef.current(theme);
     requestRenderRef.current();
   }, [theme]);
@@ -2658,6 +2677,8 @@ function SpatialWorldCanvas() {
           renderTargetBudgetMb: prof.renderTargetBudgetMb,
           renderTargetMb: Math.round((rtBytes / (1024 * 1024)) * 100) / 100,
           shadowMapMb: Math.round((shadowMapBytes / (1024 * 1024)) * 100) / 100,
+          shadowMapType: renderer.shadowMap.type === THREE.PCFShadowMap ? 'pcf' : String(renderer.shadowMap.type),
+          shadowRadius: keyLight.shadow.radius,
           pmremEnvMb: Math.round((envStats.estimatedBytes / (1024 * 1024)) * 100) / 100,
           pmremPrunedCount: envStats.prunedCount,
           assetPipelineGpuMb: Math.round((assetSnap.residentGpuBytes / (1024 * 1024)) * 100) / 100,
@@ -2987,16 +3008,17 @@ function SpatialWorldCanvas() {
         qualityProfileId: profileId,
         isSoftwareGl: capsRef.current.isSoftwareGl,
       });
-      const nextShadowType = graphics.shadowFilter === 'pcf-soft'
-        ? THREE.PCFSoftShadowMap
-        : THREE.PCFShadowMap;
+      const shadowConfig = resolveShadowFilterConfig(graphics.shadowFilter);
+      const nextShadowType = THREE.PCFShadowMap;
       if (renderer.shadowMap.type !== nextShadowType) {
         if (keyLight.shadow.map) {
           safeDisposeResource(keyLight.shadow.map);
           keyLight.shadow.map = null;
         }
         renderer.shadowMap.type = nextShadowType;
+        keyLight.shadow.needsUpdate = true;
       }
+      keyLight.shadow.radius = shadowConfig.shadowRadius;
       const wantShadows = !capsRef.current.isSoftwareGl && prof.enableShadows && tierRef.current.shadows;
       const shadowsChanged = renderer.shadowMap.enabled !== wantShadows || keyLight.castShadow !== wantShadows;
       renderer.shadowMap.enabled = wantShadows;
@@ -3004,6 +3026,7 @@ function SpatialWorldCanvas() {
       keyLight.castShadow = wantShadows;
       if (wantShadows) {
         shadowDirty = true;
+        keyLight.shadow.needsUpdate = true;
       }
       if (!wantShadows && keyLight.shadow.map) {
         safeDisposeResource(keyLight.shadow.map);
@@ -3194,7 +3217,6 @@ function SpatialWorldCanvas() {
       scheduleTick();
     };
     applySettingsRef.current = applyRenderSettingsLive;
-    applyLightingPreset(initTod);
 
     if (!isSw) {
       renderer.compile(scene, camera);
@@ -3699,6 +3721,7 @@ function SpatialWorldCanvas() {
       if (disposed || glLost || isWorldSuppressed()) return;
       gpuPacer.scheduleImmediate(tick);
     };
+    let resizedWhileSuppressed = false;
     const syncWorldLoopSuspension = () => {
       if (disposed) return;
       if (isWorldSuppressed()) {
@@ -3727,7 +3750,14 @@ function SpatialWorldCanvas() {
         previousPlayerPhysicsState = playerState;
         if (worldAudioStarted) worldAudio.setWorldActive(true);
         if (!glLost) {
-          needsRender = true;
+          if (resizedWhileSuppressed) {
+            resizedWhileSuppressed = false;
+            renderFrame();
+            projectDistrictLabels();
+            needsRender = false;
+          } else {
+            needsRender = true;
+          }
           scheduleTick();
         }
       }
@@ -4408,7 +4438,13 @@ function SpatialWorldCanvas() {
           !activePresetTransition &&
           !activeChoreography
         ) {
-          const occupiedDistrictId = loc.insideBuilding ? loc.districtId : null;
+          const occupiedDistrictId = resolveInteriorOccupancyWithHysteresis({
+            worldX: playerState.x,
+            feetY: playerState.y,
+            worldZ: playerState.z,
+            currentActiveDistrictId: activeInteriorDistrictId,
+            located: loc,
+          });
           if (occupiedDistrictId !== activeInteriorDistrictId) {
             if (occupiedDistrictId) {
               const building = getAtlasBuilding(occupiedDistrictId);
@@ -6671,11 +6707,10 @@ function SpatialWorldCanvas() {
       const restoreStartMs = performance.now();
       try {
         const restoreTod = settingsRef.current.timeOfDay;
-        envCache.clear();
-        if (keyLight.shadow.map) {
-          safeDisposeResource(keyLight.shadow.map);
-          keyLight.shadow.map = null;
-        }
+        // Context loss already invalidated all GPU render targets and framebuffers;
+        // dropping refs avoids 37+ INVALID_OPERATION delete warnings on the restored context.
+        envCache.dropAfterContextLoss();
+        keyLight.shadow.map = null;
         const nextEnv = envCache.getOrBuild(restoreTod);
         envTargetTod = restoreTod;
         scene.environment = nextEnv.texture;
@@ -6691,6 +6726,7 @@ function SpatialWorldCanvas() {
         masterplan.obsidianFoundation.group.visible = true;
         localCharacter.refreshAfterContextRestore?.();
         remoteAvatars.refreshAfterContextRestore();
+        hoverVehicle.refreshAfterContextRestore?.();
         if (remoteAvatars.root.parent !== scene) {
           scene.add(remoteAvatars.root);
         }
@@ -7393,9 +7429,19 @@ function SpatialWorldCanvas() {
         );
       }
       pushBlinkEvent('resize', `${nw}x${nh}`);
-      needsRender = true;
-      syncWorldLoopSuspension();
-      scheduleTick();
+      // renderer.setSize() clears the drawing buffer; draw immediately in the same frame
+      // so rapid or single resizes never expose a blank/black frame.
+      if (!disposed && !glLost && !isWorldSuppressed()) {
+        resizedWhileSuppressed = false;
+        renderFrame();
+        projectDistrictLabels();
+        needsRender = false;
+        scheduleTick();
+      } else {
+        resizedWhileSuppressed = true;
+        needsRender = true;
+        syncWorldLoopSuspension();
+      }
     };
 
     const resizeController = createCoalescedResizeController({
@@ -8098,12 +8144,14 @@ function SpatialWorldCanvas() {
 
   return (
     <>
-      {!worldReady && !contextLost ? (
+      {loadingMapMounted && !contextLost ? (
         <div
-          className="fixed inset-x-0 bottom-0 top-[44px] z-0"
+          className={`fixed inset-x-0 bottom-0 top-[44px] z-0 ${
+            worldReady ? 'pointer-events-none' : ''
+          }`}
           data-testid="draftwork-world-loading-map"
           data-district={activeDistrict}
-          aria-hidden="false"
+          aria-hidden={worldReady ? 'true' : 'false'}
         >
           <SpatialLiteWorldMap interactive />
         </div>

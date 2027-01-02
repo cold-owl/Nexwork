@@ -2492,7 +2492,8 @@ export function createNocturneMaterialLibrary(
     ...(glassTier === 'ultra'
       ? {
           iridescenceIOR: 1.3,
-          iridescenceThicknessRange: [120, 420],
+          iridescenceThicknessMinimum: 120,
+          iridescenceThicknessMaximum: 420,
         }
       : {}),
   });
@@ -2637,6 +2638,7 @@ export function createNocturneMaterialLibrary(
       emissive: 0x0e3b5c,
       emissiveIntensity: 0.14,
       transparent: true,
+      depthWrite: false,
       opacity: 0.9,
     }),
   );
@@ -2647,6 +2649,7 @@ export function createNocturneMaterialLibrary(
     roughness: 0.2,
     metalness: 0.0,
     transparent: true,
+    depthWrite: false,
     opacity: 0.68,
   });
 

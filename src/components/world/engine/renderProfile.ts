@@ -217,6 +217,27 @@ export function resolveWorldGraphicsPreset(input: {
   };
 }
 
+export interface WorldShadowFilterConfig {
+  /** Always 'pcf' because Three.js r187 removed PCFSoftShadowMap (now unified into PCFShadowMap). */
+  shadowMapType: 'pcf';
+  /** PCF softness radius distinguishing high/ultra soft shadows from crisp balanced/performance shadows. */
+  shadowRadius: number;
+}
+
+/**
+ * Maps graphics-preset shadow intent onto valid Three.js r187+ shadow settings.
+ * Using PCFShadowMap with tuned shadow.radius prevents both the removed
+ * PCFSoftShadowMap warning and the sampler2D/sampler2DShadow mismatch GL error.
+ */
+export function resolveShadowFilterConfig(
+  shadowFilter: WorldGraphicsPreset['shadowFilter'],
+): WorldShadowFilterConfig {
+  return {
+    shadowMapType: 'pcf',
+    shadowRadius: shadowFilter === 'pcf-soft' ? 2.2 : 1.0,
+  };
+}
+
 /**
  * Reads lightweight GPU/scene telemetry directly from Three.js WebGLRenderer.info
  * without triggering any allocations or readbacks.

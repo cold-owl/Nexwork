@@ -156,17 +156,21 @@ function readSavedRenderSettings(): NocturneRenderSettings {
 export function SpatialProvider({ children }: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<QualityPreference>(readSavedPreference);
   const [renderSettings, setRenderSettings] = useState<NocturneRenderSettings>(readSavedRenderSettings);
-  const [capabilities, setCapabilities] = useState<HardwareCapabilities>(() =>
-    typeof window !== 'undefined' && !getCurrentWorldAvailability().eligible
-      ? {
-          ...UNPROBED_INELIGIBLE_CAPS,
-          reducedMotion: Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
-        }
-      : DEFAULT_CAPS,
-  );
+  const initialProbeRef = useRef<boolean>(false);
+  const [capabilities, setCapabilities] = useState<HardwareCapabilities>(() => {
+    if (typeof window === 'undefined') return DEFAULT_CAPS;
+    if (!getCurrentWorldAvailability().eligible) {
+      return {
+        ...UNPROBED_INELIGIBLE_CAPS,
+        reducedMotion: Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches),
+      };
+    }
+    initialProbeRef.current = true;
+    return probeBrowserCapabilities();
+  });
   const [thermalStepDown, setThermalStepDown] = useState(0);
   const budgetRef = useRef(createFrameBudgetState());
-  const webglProbedRef = useRef(false);
+  const webglProbedRef = useRef(initialProbeRef.current);
 
   useEffect(() => {
     const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -185,7 +189,9 @@ export function SpatialProvider({ children }: { children: ReactNode }) {
       setCapabilities(probeBrowserCapabilities());
     };
 
-    probeIfEligible();
+    if (!webglProbedRef.current) {
+      probeIfEligible();
+    }
 
     const onMotionChange = (e: MediaQueryListEvent) => {
       setCapabilities((prev) => ({ ...prev, reducedMotion: e.matches }));

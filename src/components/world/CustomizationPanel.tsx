@@ -137,9 +137,27 @@ function Live3DPreview({
     const container = hostRef.current;
     if (!container) return;
 
+    const isSoftwareGl = (() => {
+      try {
+        const probe = document.createElement('canvas').getContext('webgl2');
+        if (!probe) return true;
+        const ext = probe.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
+        const gpu = String(probe.getParameter(param) ?? '');
+        probe.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return true;
+      }
+    })();
+
     let renderer: THREE.WebGLRenderer | null = null;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        alpha: true,
+        powerPreference: isSoftwareGl ? 'default' : 'low-power',
+      });
     } catch {
       setWebglFailed(true);
       return;
@@ -147,7 +165,8 @@ function Live3DPreview({
 
     const width = Math.max(240, container.clientWidth || 320);
     const height = Math.max(220, container.clientHeight || 320);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
@@ -182,7 +201,12 @@ function Live3DPreview({
 
     const ringGeo = new THREE.RingGeometry(1.86, 1.92, 48);
     ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 });
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.45,
+    });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.position.y = 0.005;
     scene.add(ring);
@@ -198,10 +222,28 @@ function Live3DPreview({
 
     let animState = createInitialCharacterAnimState();
     let rafId = 0;
+    let timerId = 0;
+    let disposed = false;
+    let glLost = false;
     let lastTs = performance.now();
 
+    const scheduleNext = () => {
+      if (disposed || glLost) return;
+      if (isSoftwareGl) {
+        timerId = window.setTimeout(() => {
+          timerId = 0;
+          if (!disposed && !glLost) {
+            rafId = window.requestAnimationFrame(renderFrame);
+          }
+        }, 80);
+      } else {
+        rafId = window.requestAnimationFrame(renderFrame);
+      }
+    };
+
     const renderFrame = (ts: number) => {
-      rafId = window.requestAnimationFrame(renderFrame);
+      rafId = 0;
+      if (disposed || glLost || !renderer) return;
       const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
 
@@ -246,12 +288,37 @@ function Live3DPreview({
         avatarRig.applyPose(stepped.pose);
       }
 
-      renderer?.render(scene, camera);
+      renderer.render(scene, camera);
+      scheduleNext();
     };
     rafId = window.requestAnimationFrame(renderFrame);
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      glLost = true;
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (timerId) {
+        window.clearTimeout(timerId);
+        timerId = 0;
+      }
+      renderer?.renderLists.dispose();
+    };
+    const onContextRestored = () => {
+      if (disposed || !renderer) return;
+      glLost = false;
+      avatarRig.refreshAfterContextRestore?.();
+      vehicleRig.refreshAfterContextRestore?.();
+      lastTs = performance.now();
+      scheduleNext();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
     const onResize = () => {
-      if (!renderer || !container) return;
+      if (!renderer || !container || glLost) return;
       const w = Math.max(240, container.clientWidth || 320);
       const h = Math.max(220, container.clientHeight || 320);
       camera.aspect = w / h;
@@ -261,7 +328,11 @@ function Live3DPreview({
     window.addEventListener('resize', onResize);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      disposed = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+      renderer?.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer?.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('resize', onResize);
       avatarRig.dispose();
       vehicleRig.dispose();
@@ -271,7 +342,9 @@ function Live3DPreview({
       plinthMat.dispose();
       ringGeo.dispose();
       ringMat.dispose();
+      renderer?.renderLists.dispose();
       renderer?.dispose();
+      container.innerHTML = '';
     };
     // Preview mounts once per modal open; draft state updates are pushed via effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps

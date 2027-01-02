@@ -141,6 +141,10 @@ export function createGpuFencePacer(params: {
         }, 60);
         return;
       }
+      if (typeof gl2.isContextLost === 'function' && gl2.isContextLost()) {
+        releaseGpuFence(sync);
+        return;
+      }
       const status = gl2.getSyncParameter(sync, gl2.SYNC_STATUS);
       if (status === gl2.SIGNALED || status === null) {
         releaseGpuFence(sync);

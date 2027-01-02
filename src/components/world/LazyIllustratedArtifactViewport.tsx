@@ -12,6 +12,8 @@ export interface LazyIllustratedArtifactViewportProps {
   className?: string;
   interactive?: boolean;
   label?: string;
+  /** Keep the zero-WebGL SVG emblem visible while the primary 3D world initializes. */
+  deferWebGL?: boolean;
 }
 
 function ArtifactEmblemFallback({
@@ -57,6 +59,7 @@ export function LazyIllustratedArtifactViewport({
   className = '',
   interactive = true,
   label,
+  deferWebGL = false,
 }: LazyIllustratedArtifactViewportProps) {
   const { tierConfig } = useSpatial();
   const worldAvailability = useWorldAvailability();
@@ -64,7 +67,7 @@ export function LazyIllustratedArtifactViewport({
     <ArtifactEmblemFallback spec={spec} size={size} className={className} label={label} />
   );
 
-  if (!tierConfig.useWebGL || !worldAvailability.eligible) {
+  if (deferWebGL || !tierConfig.useWebGL || !worldAvailability.eligible) {
     return fallback;
   }
 
