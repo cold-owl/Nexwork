@@ -9,7 +9,7 @@ This document defines the authoritative relational schema, integrity controls, m
 - **D1 database ID**: `9cc4c558-81e7-4e24-bd7c-67262d55850f`
 - **Migrations directory**: `database/migrations`
 
-> **Scope and current state:** The detailed 19-table inventory below is the historical starter schema from migrations `0001`–`0004`; it is not the complete current database inventory. The repository now contains a contiguous `0001`–`0033` migration sequence. CI's in-memory rehearsal currently verifies **192 tables, 228 indexes, 35 triggers and zero foreign-key violations** across that full sequence. These are repository/CI facts only; they do not establish the remote production D1 migration ledger, schema or deployed Worker version. Use `docs/D1_PROVISIONING_WORKFLOW.md` for current read-only inspection and approval-gated remote operations.
+> **Scope and current state:** The detailed 19-table inventory below is the historical starter schema from migrations `0001`–`0004`; it is not the complete current database inventory. The repository now contains a contiguous `0001`–`0034` migration sequence. CI's in-memory rehearsal currently verifies **192 tables, 228 indexes, 35 triggers and zero foreign-key violations** across migrations `0001`–`0034`; migration `0034` adds one nullable column and does not change those object counts. These are repository/CI facts only; they do not establish the remote production D1 migration ledger, schema or deployed Worker version. Use `docs/D1_PROVISIONING_WORKFLOW.md` for current read-only inspection and approval-gated remote operations.
 - **Deferred bindings**: R2, KV, and Durable Objects are intentionally omitted in this phase.
 - **Preview fallback**: `server.ts`, `server/store.ts`, and `server/seedData.ts` remain untouched as the AI Studio Express preview backend.
 
@@ -114,7 +114,7 @@ Migrations are strictly **additive and forward-only**. Applied migrations are ne
 3. **`0003_schema_hardening.sql`** — Adds 10 missing FK indexes, 6 composite query/sort indexes, `trg_contributions_demo_no_real_verify_insert` (blocking verified demo contribution inserts), and `is_demo` immutability triggers across all 10 remaining `is_demo` tables.
 4. **`0004_v1_completion.sql`** — Adds `task_comments`, non-destructive account deactivation (`users.deactivated_at`), project archiving (`projects.archived_at`), join request notes/skills, task-to-milestone linking (`project_tasks.milestone_id`), contribution review decision metadata (`review_status`, `review_note`, `reviewed_at`), 6 indexes, and 2 triggers (`trg_task_comments_demo_no_flip`, `trg_contributions_demo_no_review_update`).
 
-### Later additive platform migrations (0005–0033)
+### Later additive platform migrations (0005–0034)
 
 The full schema extends well beyond the starter inventory above:
 
@@ -130,6 +130,7 @@ The full schema extends well beyond the starter inventory above:
 | `0031` | Hashed, short-lived, single-use realtime WebSocket tickets. |
 | `0032` | Exact distributed sliding-window rate-limit event storage. |
 | `0033` | Account-scoped personalization preferences. |
+| `0034` | Optional private learner-profile snapshot on each generated Academy plan version. |
 
 Use `scripts/d1-provision.mjs --remote --mode=verify-full` and the manual D1 provisioning workflow to inspect the full schema. The historical `verify` mode checks only the original 19-table baseline and must not be used as a full-schema release gate.
 
@@ -222,4 +223,4 @@ A write requires explicit approval for the exact environment and operation, a ve
   ```bash
   npx wrangler d1 export draftwork-db --remote --output=backup-$(date +%Y%m%d-%H%M%S).sql
   ```
-- Never run `DROP TABLE` or rewrite applied migrations in production. Add the next unused numbered migration after the current latest migration (`0033`), rehearse it locally against seeded data, and update the full-schema verifier. For remote writes, use the manual D1 provisioning workflow only after the read-only plan, durable backup/restore rehearsal, and required approval phrases; do not invoke `wrangler d1 migrations apply --remote` as an ad-hoc release step.
+- Never run `DROP TABLE` or rewrite applied migrations in production. Add the next unused numbered migration after the current latest migration (`0034`), rehearse it locally against seeded data, and update the full-schema verifier. For remote writes, use the manual D1 provisioning workflow only after the read-only plan, durable backup/restore rehearsal, and required approval phrases; do not invoke `wrangler d1 migrations apply --remote` as an ad-hoc release step.
