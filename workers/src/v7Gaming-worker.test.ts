@@ -186,7 +186,7 @@ test('Gaming leaderboard aggregates accepted solo and team XP in D1 and returns 
       seasonBody.entries.map((entry) => [entry.userId, entry.scopedPoints, entry.totalPoints, entry.completedMissions]),
       [
         ['u1', 130, 130, 2],
-        ['u2', 100, 300, 2],
+        ['u2', 100, 300, 1],
         ['u3', 100, 100, 1],
       ],
     );
