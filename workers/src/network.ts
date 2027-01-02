@@ -2973,35 +2973,46 @@ async function handleNetworkRouteInner(
     const viewerInterests = viewer
       ? new Set((await getProfileForUser(db, viewer.id)).technicalInterests.map((t) => t.toLowerCase()))
       : new Set<string>();
-    const [eventsRes, regsRes] = await Promise.all([
-      db
-        .prepare("SELECT * FROM network_events WHERE status <> 'cancelled' ORDER BY starts_at ASC LIMIT 80")
-        .all<EventRow>(),
-      db
-        .prepare("SELECT event_id, user_id, status, reminder_enabled, registered_at FROM network_event_registrations WHERE status <> 'cancelled'")
-        .all<EventRegistrationRow>(),
-    ]);
-    const usersMap = await getUsersByIds(
-      db,
-      eventsRes.results.map((e) => e.host_user_id),
-    );
-    const list = eventsRes.results
-      .filter((e) => {
+    // Fetch a bounded candidate window, then apply private Space/channel/project
+    // visibility before selecting the public 80-event response. Never count or
+    // serialize registrations for an event the current viewer cannot access.
+    const candidates = await db
+      .prepare("SELECT * FROM network_events WHERE status <> 'cancelled' ORDER BY starts_at ASC LIMIT 320")
+      .all<EventRow>();
+    const visibleEvents = (await filterVisibleNetworkEvents(db, candidates.results, viewer))
+      .filter((event) => {
         if (!tag) return true;
-        return safeJsonParse<string[]>(e.tags_json, []).some((t) => t.toLowerCase().includes(tag));
+        return safeJsonParse<string[]>(event.tags_json, []).some((item) => item.toLowerCase().includes(tag));
       })
-      .map((e) => {
-        const regs = regsRes.results.filter((r) => r.event_id === e.id);
-        const myReg = viewer ? regs.find((r) => r.user_id === viewer.id) : undefined;
-        const tags = safeJsonParse<string[]>(e.tags_json, []);
-        return {
-          ...serializeEvent(e),
-          host: serializeMiniUser(usersMap.get(e.host_user_id)),
-          attendeeCount: regs.length,
-          myRegistration: myReg ? { status: myReg.status, reminderEnabled: myReg.reminder_enabled === 1 } : null,
-          matchesInterests: tags.filter((t) => viewerInterests.has(t.toLowerCase())),
-        };
-      });
+      .slice(0, 80);
+    const eventIds = visibleEvents.map((event) => event.id);
+    const regsRes = eventIds.length > 0
+      ? await db.prepare(
+          `SELECT event_id, user_id, status, reminder_enabled, registered_at
+           FROM network_event_registrations
+           WHERE status <> 'cancelled'
+             AND event_id IN (${eventIds.map(() => '?').join(', ')})`,
+        ).bind(...eventIds).all<EventRegistrationRow>()
+      : { results: [] as EventRegistrationRow[] };
+    const registrationsByEvent = new Map<string, EventRegistrationRow[]>();
+    for (const registration of regsRes.results) {
+      const bucket = registrationsByEvent.get(registration.event_id) ?? [];
+      bucket.push(registration);
+      registrationsByEvent.set(registration.event_id, bucket);
+    }
+    const usersMap = await getUsersByIds(db, visibleEvents.map((event) => event.host_user_id));
+    const list = visibleEvents.map((event) => {
+      const regs = registrationsByEvent.get(event.id) ?? [];
+      const myReg = viewer ? regs.find((registration) => registration.user_id === viewer.id) : undefined;
+      const tags = safeJsonParse<string[]>(event.tags_json, []);
+      return {
+        ...serializeEvent(event),
+        host: serializeMiniUser(usersMap.get(event.host_user_id)),
+        attendeeCount: regs.length,
+        myRegistration: myReg ? { status: myReg.status, reminderEnabled: myReg.reminder_enabled === 1 } : null,
+        matchesInterests: tags.filter((item) => viewerInterests.has(item.toLowerCase())),
+      };
+    });
     return jsonResponse({ events: list }, 200, request, env, { noStore: Boolean(viewer) });
   }
 
@@ -3035,6 +3046,22 @@ async function handleNetworkRouteInner(
       typeof body.data.channelId === 'string' && body.data.channelId.trim() ? body.data.channelId.trim() : null;
     const projectId =
       typeof body.data.projectId === 'string' && body.data.projectId.trim() ? body.data.projectId.trim() : null;
+    const associationCheck = await validateNetworkEventAssociations(
+      db,
+      auth.user,
+      spaceId,
+      channelId,
+      projectId,
+    );
+    if (!associationCheck.ok) {
+      return jsonResponse(
+        { error: associationCheck.error },
+        associationCheck.status,
+        request,
+        env,
+        { noStore: true },
+      );
+    }
     const tags = cleanStringList(body.data.tags, 8, 40);
     const endsAt =
       typeof body.data.endsAt === 'string' && !Number.isNaN(Date.parse(body.data.endsAt)) ? body.data.endsAt : null;
@@ -3132,6 +3159,10 @@ async function handleNetworkRouteInner(
     if (!auth.user) return auth.response;
     const ev = await db.prepare('SELECT * FROM network_events WHERE id = ?').bind(eventRegMatch[0]).first<EventRow>();
     if (!ev) return jsonResponse({ error: 'Event not found.' }, 404, request, env, { noStore: true });
+    const visible = await filterVisibleNetworkEvents(db, [ev], auth.user);
+    if (visible.length === 0) {
+      return jsonResponse({ error: 'Event not found.' }, 404, request, env, { noStore: true });
+    }
     const body = await readJsonBody<{ status?: string; reminderEnabled?: boolean }>(request);
     if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
     const status = ['going', 'interested', 'cancelled'].includes(String(body.data.status))
