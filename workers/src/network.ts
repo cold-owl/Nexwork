@@ -2500,10 +2500,19 @@ async function handleNetworkRouteInner(
       if (!inv || inv.uses_count >= inv.max_uses || expired) {
         return jsonResponse({ error: 'A valid invite code is required to join this space.' }, 403, request, env, { noStore: true });
       }
-      await db
-        .prepare('UPDATE network_space_invites SET uses_count = uses_count + 1 WHERE id = ? AND uses_count < max_uses')
-        .bind(inv.id)
+      const inviteClaim = await db
+        .prepare(
+          `UPDATE network_space_invites
+           SET uses_count = uses_count + 1
+           WHERE id = ?
+             AND uses_count < max_uses
+             AND (expires_at IS NULL OR expires_at > ?)`,
+        )
+        .bind(inv.id, nowIso())
         .run();
+      if (Number(inviteClaim.meta?.changes ?? 0) !== 1) {
+        return jsonResponse({ error: 'This invite code has reached its use limit or expired.' }, 403, request, env, { noStore: true });
+      }
     }
     const nextStatus = space.visibility === 'private' ? 'pending' : 'active';
     if (existing) {
@@ -2551,7 +2560,7 @@ async function handleNetworkRouteInner(
     if (!space) return jsonResponse({ error: 'Space not found.' }, 404, request, env, { noStore: true });
     const actor = await getSpaceMember(db, space.id, auth.user.id);
     const isPlatformMod = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
-    if (!isPlatformMod && (!actor || !['owner', 'admin', 'moderator'].includes(actor.role))) {
+    if (!isPlatformMod && (!actor || actor.status !== 'active' || !['owner', 'admin', 'moderator'].includes(actor.role))) {
       return jsonResponse({ error: 'Space moderation privileges required.' }, 403, request, env, { noStore: true });
     }
     const target = await getSpaceMember(db, space.id, spaceMemberModMatch[1]);
@@ -2583,11 +2592,12 @@ async function handleNetworkRouteInner(
     const space = await db.prepare('SELECT * FROM network_spaces WHERE slug = ?').bind(spaceInviteMatch[0]).first<SpaceRow>();
     if (!space) return jsonResponse({ error: 'Space not found.' }, 404, request, env, { noStore: true });
     const member = await getSpaceMember(db, space.id, auth.user.id);
-    if (!member || !['owner', 'admin', 'moderator'].includes(member.role)) {
+    if (!member || member.status !== 'active' || !['owner', 'admin', 'moderator'].includes(member.role)) {
       return jsonResponse({ error: 'Only space owners, admins, or moderators can create invites.' }, 403, request, env, { noStore: true });
     }
     const body = await readJsonBody<{ maxUses?: number }>(request);
-    const maxUses = body.ok ? Math.min(200, Math.max(1, Number(body.data.maxUses) || 25)) : 25;
+    if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
+    const maxUses = Math.min(200, Math.max(1, Number(body.data.maxUses) || 25));
     const id = crypto.randomUUID();
     const code = randomBase64Url(8);
     const ts = nowIso();
@@ -2614,7 +2624,7 @@ async function handleNetworkRouteInner(
     const space = await db.prepare('SELECT * FROM network_spaces WHERE slug = ?').bind(spaceChannelMatch[0]).first<SpaceRow>();
     if (!space) return jsonResponse({ error: 'Space not found.' }, 404, request, env, { noStore: true });
     const member = await getSpaceMember(db, space.id, auth.user.id);
-    if (!member || !['owner', 'admin'].includes(member.role)) {
+    if (!member || member.status !== 'active' || !['owner', 'admin'].includes(member.role)) {
       return jsonResponse({ error: 'Only space owners or admins can create channels.' }, 403, request, env, { noStore: true });
     }
     const body = await readJsonBody<{
@@ -2958,7 +2968,7 @@ async function handleNetworkRouteInner(
       .first<{ id: string; space_id: string; is_pinned: number }>();
     if (!msg) return jsonResponse({ error: 'Message not found.' }, 404, request, env, { noStore: true });
     const member = await getSpaceMember(db, msg.space_id, auth.user.id);
-    if (!member || !['owner', 'admin', 'moderator'].includes(member.role)) {
+    if (!member || member.status !== 'active' || !['owner', 'admin', 'moderator'].includes(member.role)) {
       return jsonResponse({ error: 'Only space moderators or owners can pin messages.' }, 403, request, env, { noStore: true });
     }
     const nextPinned = msg.is_pinned === 1 ? 0 : 1;
