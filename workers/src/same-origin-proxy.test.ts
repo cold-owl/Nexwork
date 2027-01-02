@@ -586,6 +586,30 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.deepEqual(academyProfileJson.profile.targetLanguages, ['python']);
     assert.equal(academyProfileJson.profile.goalId, 'python-zero');
 
+    // Curriculum generation must pass the Pages -> Worker origin/CSRF boundary
+    // before AI provider readiness is evaluated. With no provider secrets in this
+    // test environment, the expected response is the explicit 503 AI config result,
+    // never a 403 Cross-origin request blocked.
+    const academyGenerateRes = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/academy/plan/generate`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            cookie: sessionCookieHeader,
+            'x-requested-with': 'Draftwork',
+            origin: previewOrigin,
+          },
+          body: JSON.stringify({ focus: 'Build a command-line task manager' }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(academyGenerateRes.status, 503, await academyGenerateRes.clone().text());
+    const academyGenerateJson = await academyGenerateRes.json() as { code?: string };
+    assert.equal(academyGenerateJson.code, 'ai_not_configured');
+
     // /api/auth/me with cookie only (no Authorization header)
     const meRes = await proxyApiRequestWithEdgeIp(
       {
