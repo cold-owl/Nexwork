@@ -302,6 +302,110 @@ test('authorization boundaries: 401 unauthenticated, 403 ordinary user & moderat
   }
 });
 
+test('approved pending DP rewards recover interrupted claims and ledger finalization without double issuance', async () => {
+  const db = new SqliteD1();
+  const env = makeEnv(db);
+  try {
+    const recipient = await registerAndLogin(env, 'dp-recovery-recipient', 'DP Recovery Recipient', 'dp_recovery_recipient@example.com');
+    const reviewer = await registerAndLogin(env, 'dp-recovery-reviewer', 'DP Recovery Reviewer', 'dp_recovery_reviewer@example.com');
+    const otherModerator = await registerAndLogin(env, 'dp-recovery-other-mod', 'DP Recovery Other Mod', 'dp_recovery_other_mod@example.com');
+    const admin = await registerAndLogin(env, 'dp-recovery-admin', 'DP Recovery Admin', 'dp_recovery_admin@example.com');
+    db.raw.prepare("UPDATE users SET platform_role = 'moderator' WHERE id IN (?, ?)").run(reviewer.user.id, otherModerator.user.id);
+    db.raw.prepare("UPDATE users SET platform_role = 'admin' WHERE id = ?").run(admin.user.id);
+
+    const insertApprovedReward = (id: string, sourceEventId: string, amount: number) => {
+      db.raw.prepare(
+        `INSERT INTO dp_pending_rewards (
+          id, user_id, policy_key, source_system, source_event_id, proposed_dp, reason,
+          status, reviewed_by_user_id, review_note, created_at, updated_at
+        ) VALUES (?, ?, 'community_contribution', 'contributions', ?, ?, ?, 'approved', ?, 'original approval', ?, ?)`,
+      ).run(
+        id,
+        recipient.user.id,
+        sourceEventId,
+        amount,
+        `Recovery test reward ${id}`,
+        reviewer.user.id,
+        '2027-01-02T00:00:00.000Z',
+        '2027-01-02T00:00:00.000Z',
+      );
+    };
+
+    // Simulate a crash after the atomic pending -> approved claim but before DP issuance.
+    insertApprovedReward('pend-recovery-before-ledger', 'ev-recovery-before-ledger', 20);
+
+    const takeoverAttempt = await reqJson(env, '/api/admin/economy/pending/pend-recovery-before-ledger/review', {
+      method: 'POST',
+      token: otherModerator.token,
+      body: { decision: 'approve', note: 'attempt takeover' },
+    });
+    assert.equal(takeoverAttempt.status, 403, JSON.stringify(takeoverAttempt.data));
+
+    const rejectApproved = await reqJson(env, '/api/admin/economy/pending/pend-recovery-before-ledger/review', {
+      method: 'POST',
+      token: admin.token,
+      body: { decision: 'reject', note: 'must not reverse prior approval' },
+    });
+    assert.equal(rejectApproved.status, 409, JSON.stringify(rejectApproved.data));
+
+    const resumedBeforeLedger = await reqJson(env, '/api/admin/economy/pending/pend-recovery-before-ledger/review', {
+      method: 'POST',
+      token: reviewer.token,
+      body: { decision: 'approve', note: 'resume original approval' },
+    });
+    assert.equal(resumedBeforeLedger.status, 200, JSON.stringify(resumedBeforeLedger.data));
+    assert.equal(resumedBeforeLedger.data.status, 'issued');
+    assert.equal(resumedBeforeLedger.data.entry.amount, 20);
+    assert.equal(
+      Number(db.raw.prepare("SELECT COUNT(*) AS cnt FROM draftwork_points_ledger WHERE idempotency_key = 'dp-pending:pend-recovery-before-ledger'").get()?.cnt),
+      1,
+    );
+
+    // Simulate a crash after awardDp committed the ledger entry but before the
+    // pending reward was marked issued. Recovery must replay the same ledger entry.
+    insertApprovedReward('pend-recovery-after-ledger', 'ev-recovery-after-ledger', 12);
+    const alreadyAwarded = await awardDp(db, {
+      userId: recipient.user.id,
+      policyKey: 'community_contribution',
+      requestedAmount: 12,
+      sourceSystem: 'contributions',
+      sourceEventId: 'ev-recovery-after-ledger',
+      idempotencyKey: 'dp-pending:pend-recovery-after-ledger',
+      description: 'Recovery test reward pend-recovery-after-ledger',
+      actorUserId: reviewer.user.id,
+      actorService: 'pending_reward_approval',
+    });
+    assert.equal(alreadyAwarded.ok, true);
+    if (!alreadyAwarded.ok) assert.fail(alreadyAwarded.error);
+
+    const resumedAfterLedger = await reqJson(env, '/api/admin/economy/pending/pend-recovery-after-ledger/review', {
+      method: 'POST',
+      token: admin.token,
+      body: { decision: 'approve', note: 'admin resumes same approval' },
+    });
+    assert.equal(resumedAfterLedger.status, 200, JSON.stringify(resumedAfterLedger.data));
+    assert.equal(resumedAfterLedger.data.status, 'issued');
+    assert.equal(resumedAfterLedger.data.entry.id, alreadyAwarded.entry.id);
+    assert.equal(resumedAfterLedger.data.entry.amount, 12);
+
+    const finalRow = db.raw.prepare(
+      "SELECT status, issued_entry_id FROM dp_pending_rewards WHERE id = 'pend-recovery-after-ledger'",
+    ).get() as { status: string; issued_entry_id: string | null };
+    assert.equal(finalRow.status, 'issued');
+    assert.equal(finalRow.issued_entry_id, alreadyAwarded.entry.id);
+    assert.equal(
+      Number(db.raw.prepare("SELECT COUNT(*) AS cnt FROM draftwork_points_ledger WHERE idempotency_key = 'dp-pending:pend-recovery-after-ledger'").get()?.cnt),
+      1,
+    );
+
+    const wallet = await reqJson(env, '/api/wallet', { token: recipient.token });
+    assert.equal(wallet.status, 200);
+    assert.equal(wallet.data.balance.availableBalance, 32);
+  } finally {
+    db.close();
+  }
+});
+
 test('earn, clamping, atomic concurrent spends, idempotency, non-consumable guard, provider block, refund & reversal', async () => {
   const db = new SqliteD1();
   const env = makeEnv(db);
