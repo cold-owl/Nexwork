@@ -636,9 +636,13 @@ export async function handleEconomyWorkerRoute(
             proposed_dp: number;
             reason: string;
             status: string;
+            reviewed_by_user_id: string | null;
           }>();
         if (!row) return jsonResponse({ error: 'Pending reward not found.' }, 404, request, env);
-        if (row.status !== 'pending') return jsonResponse({ error: `Reward already ${row.status}.` }, 409, request, env);
+        const resumingApproval = row.status === 'approved';
+        if (row.status !== 'pending' && !resumingApproval) {
+          return jsonResponse({ error: `Reward already ${row.status}.` }, 409, request, env);
+        }
         if (row.user_id === user.id) {
           return jsonResponse({ error: 'Reviewers cannot approve their own pending reward.' }, 403, request, env);
         }
@@ -646,7 +650,25 @@ export async function handleEconomyWorkerRoute(
         if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env);
         const now = new Date().toISOString();
         const note = String(body.data.note ?? '').slice(0, 240);
+        if (resumingApproval) {
+          // A prior request may have claimed the row and then been interrupted before
+          // finalizing the ledger/status pair. Resume only the original reviewer's
+          // approval, or allow a platform admin to recover it. Never reinterpret an
+          // approved row as a rejection.
+          if (body.data.decision !== 'approve') {
+            return jsonResponse({ error: 'This reward is already approved and can only be resumed as an approval.' }, 409, request, env, { noStore: true });
+          }
+          if (!row.reviewed_by_user_id) {
+            return jsonResponse({ error: 'This approved reward has no recorded reviewer and requires administrator review.' }, 409, request, env, { noStore: true });
+          }
+          if (row.reviewed_by_user_id !== user.id && user.platform_role !== 'admin') {
+            return jsonResponse({ error: 'Only the original reviewer or a platform administrator can resume this approval.' }, 403, request, env, { noStore: true });
+          }
+        }
         if (body.data.decision === 'reject') {
+          if (resumingApproval) {
+            return jsonResponse({ error: 'An approved reward cannot be changed to rejected.' }, 409, request, env, { noStore: true });
+          }
           const rejectRes = await env.DB.prepare(
             `UPDATE dp_pending_rewards
              SET status = 'rejected', reviewed_by_user_id = ?, review_note = ?, updated_at = ?
@@ -662,16 +684,19 @@ export async function handleEconomyWorkerRoute(
         if (body.data.decision !== 'approve') {
           return jsonResponse({ error: 'decision must be approve or reject.' }, 400, request, env);
         }
-        // Atomically claim the pending row before calling awardDp so concurrent reviewers cannot double-approve or race reject.
-        const claimRes = await env.DB.prepare(
-          `UPDATE dp_pending_rewards
-           SET status = 'approved', reviewed_by_user_id = ?, review_note = ?, updated_at = ?
-           WHERE id = ? AND status = 'pending'`,
-        )
-          .bind(user.id, note, now, row.id)
-          .run();
-        if (Number(claimRes.meta?.changes ?? 0) !== 1) {
-          return jsonResponse({ error: 'Pending reward was already claimed or reviewed by another action.' }, 409, request, env, { noStore: true });
+        // Atomically claim a pending row. An already-approved row reaches this
+        // route only through the narrowly authorized recovery path above.
+        if (!resumingApproval) {
+          const claimRes = await env.DB.prepare(
+            `UPDATE dp_pending_rewards
+             SET status = 'approved', reviewed_by_user_id = ?, review_note = ?, updated_at = ?
+             WHERE id = ? AND status = 'pending'`,
+          )
+            .bind(user.id, note, now, row.id)
+            .run();
+          if (Number(claimRes.meta?.changes ?? 0) !== 1) {
+            return jsonResponse({ error: 'Pending reward was already claimed or reviewed by another action.' }, 409, request, env, { noStore: true });
+          }
         }
         const awarded = await awardDp(env.DB, {
           userId: row.user_id,
@@ -693,11 +718,22 @@ export async function handleEconomyWorkerRoute(
             .run();
           return jsonResponse({ error: awarded.error, code: awarded.code }, awarded.status, request, env, { noStore: true });
         }
-        await env.DB.prepare(
+        const finalizeRes = await env.DB.prepare(
           `UPDATE dp_pending_rewards SET status = 'issued', issued_entry_id = ?, updated_at = ? WHERE id = ? AND status = 'approved'`,
         )
           .bind(awarded.entry.id, now, row.id)
           .run();
+        if (Number(finalizeRes.meta?.changes ?? 0) !== 1) {
+          // Concurrent recovery may have finalized the same idempotent ledger
+          // entry first. Treat that as success; otherwise leave an actionable
+          // conflict rather than reporting a status transition that did not happen.
+          const current = await env.DB.prepare(
+            'SELECT status, issued_entry_id FROM dp_pending_rewards WHERE id = ? LIMIT 1',
+          ).bind(row.id).first<{ status: string; issued_entry_id: string | null }>();
+          if (current?.status !== 'issued' || current.issued_entry_id !== awarded.entry.id) {
+            return jsonResponse({ error: 'The DP entry was recorded but the pending reward status still needs recovery. Retry the approval to reconcile it.' }, 409, request, env, { noStore: true });
+          }
+        }
         return jsonResponse({ ok: true, status: 'issued', entry: awarded.entry }, 200, request, env, { noStore: true });
       }
 
