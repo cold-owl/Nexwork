@@ -54,7 +54,13 @@ function getSolidHitsAtPoint(
 describe('NOCTURNE nine-district city architecture & reachability audit', () => {
   it('registers a live, interactable sliding entrance door and collider for all nine buildings', () => {
     const { world, interactables } = buildFullWorld();
-    assert.equal(world.doors.length, MEGABUILDING_SPECS.length);
+    const mainDoors = world.doors.filter((door) => door.id.endsWith(':door:main'));
+    assert.equal(mainDoors.length, MEGABUILDING_SPECS.length);
+    assert.equal(
+      world.doors.length,
+      MEGABUILDING_SPECS.length + MEGABUILDING_SPECS.reduce((sum, building) => sum + building.floors.length, 0),
+      'Every elevator floor must also have a registered landing gate',
+    );
 
     const doorsById = new Map(world.doors.map((door) => [door.id, door]));
     for (const building of MEGABUILDING_SPECS) {
