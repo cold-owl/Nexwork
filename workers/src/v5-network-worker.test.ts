@@ -394,6 +394,70 @@ test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discover
     });
     assert.equal(bobLeave.status, 200);
 
+    // A retained privileged role must not grant Space powers after membership is banned.
+    const systemsSpaceId = String((spRes.json.space as { id: string }).id);
+    db.raw.prepare(
+      "INSERT INTO network_space_members (space_id, user_id, role, status, joined_at) VALUES (?, ?, 'admin', 'banned', ?)",
+    ).run(systemsSpaceId, bob.userId, new Date().toISOString());
+    const bannedInviteAttempt = await call(env, `/api/network/spaces/${slug}/invites`, {
+      method: 'POST',
+      token: bob.token,
+      body: {},
+    });
+    assert.equal(bannedInviteAttempt.status, 403);
+    const bannedModerationAttempt = await call(
+      env,
+      `/api/network/spaces/${slug}/members/${eve.userId}`,
+      {
+        method: 'PATCH',
+        token: bob.token,
+        body: { status: 'banned' },
+      },
+    );
+    assert.equal(bannedModerationAttempt.status, 403);
+
+    // One-use invite codes are claimed atomically even when two people join concurrently.
+    const inviteOnlySpaceRes = await call(env, '/api/network/spaces', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        name: 'One Use Invite Room',
+        description: 'Race regression test.',
+        visibility: 'invite_only',
+        spaceType: 'technology',
+      },
+    });
+    assert.equal(inviteOnlySpaceRes.status, 201);
+    const inviteOnlySpace = inviteOnlySpaceRes.json.space as { id: string; slug: string };
+    const oneUseInviteRes = await call(env, `/api/network/spaces/${inviteOnlySpace.slug}/invites`, {
+      method: 'POST',
+      token: alice.token,
+      body: { maxUses: 1 },
+    });
+    assert.equal(oneUseInviteRes.status, 201);
+    const oneUseCode = String((oneUseInviteRes.json.invite as { code: string }).code);
+    const joinAttempts = await Promise.all([
+      call(env, `/api/network/spaces/${inviteOnlySpace.slug}/join`, {
+        method: 'POST',
+        token: bob.token,
+        body: { inviteCode: oneUseCode },
+      }),
+      call(env, `/api/network/spaces/${inviteOnlySpace.slug}/join`, {
+        method: 'POST',
+        token: eve.token,
+        body: { inviteCode: oneUseCode },
+      }),
+    ]);
+    assert.deepEqual(joinAttempts.map((attempt) => attempt.status).sort(), [201, 403]);
+    const inviteUsage = db.raw.prepare(
+      'SELECT uses_count FROM network_space_invites WHERE id = ?',
+    ).get(oneUseInviteRes.json.invite.id) as { uses_count: number };
+    assert.equal(inviteUsage.uses_count, 1);
+    const inviteMembers = db.raw.prepare(
+      "SELECT COUNT(*) AS cnt FROM network_space_members WHERE space_id = ? AND status = 'active' AND role = 'member'",
+    ).get(inviteOnlySpace.id) as { cnt: number };
+    assert.equal(inviteMembers.cnt, 1);
+
     // 8. Events: create, register, host cancel
     const evRes = await call(env, '/api/network/events', {
       method: 'POST',
