@@ -613,8 +613,8 @@ test('doors and elevators advance exactly once in walking physics and once in or
   const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
   assert.ok(physics.includes('stepDoors(world.doors, state.x, state.y, state.z, dt)'),
     'player capsule physics must update automatic door proximity while walking');
-  assert.ok(physics.includes('stepElevators(world.elevators, dt)'),
-    'player capsule physics must update lift movement while walking');
+  assert.ok(physics.includes('stepElevators(world.elevators, dt, world.doors)'),
+    'player capsule physics must update lift movement and synchronize landing gates while walking');
 
   const aerialBranch = canvas.slice(
     canvas.indexOf('// First-/third-person calls stepPlayerPhysics'),
