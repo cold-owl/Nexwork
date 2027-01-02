@@ -499,6 +499,32 @@ async function getSpaceMember(db: D1Database, spaceId: string, userId: string): 
     .first<SpaceMemberRow>();
 }
 
+/** Project conversation access follows current project membership, not stale DM membership. */
+async function canAccessProjectConversation(
+  db: D1Database,
+  conversationId: string,
+  userId: string,
+): Promise<boolean> {
+  const conversation = await db.prepare(
+    'SELECT kind, project_id FROM dm_conversations WHERE id = ?',
+  ).bind(conversationId).first<{ kind: string; project_id: string | null }>();
+  if (!conversation) return false;
+  if (conversation.kind !== 'project') return true;
+  if (!conversation.project_id) return false;
+
+  const project = await db.prepare(
+    'SELECT owner_id FROM projects WHERE id = ?',
+  ).bind(conversation.project_id).first<{ owner_id: string }>();
+  if (!project) return false;
+  if (project.owner_id === userId) return true;
+  const membership = await db.prepare(
+    `SELECT 1 AS ok FROM project_members
+     WHERE project_id = ? AND user_id = ? AND membership_status = 'active'
+     LIMIT 1`,
+  ).bind(conversation.project_id, userId).first<{ ok: number }>();
+  return Boolean(membership);
+}
+
 function canAccessChannel(
   channel: ChannelRow,
   space: SpaceRow,
@@ -1759,7 +1785,7 @@ async function handleNetworkRouteInner(
     for (let i = 0; i < convIds.length; i += batchSize) {
       const chunk = convIds.slice(i, i + batchSize);
       const placeholders = chunk.map(() => '?').join(', ');
-      const [conversations, participants, lastMessages, unreadCounts] = await Promise.all([
+      const [conversations, participants, lastMessages, unreadCounts, projectAccess] = await Promise.all([
         db.prepare(
           `SELECT * FROM dm_conversations
            WHERE id IN (${placeholders})
@@ -1792,8 +1818,23 @@ async function handleNetworkRouteInner(
              AND p.conversation_id IN (${placeholders})
            GROUP BY p.conversation_id`,
         ).bind(auth.user.id, auth.user.id, ...chunk).all<{ conversation_id: string; cnt: number }>(),
+        db.prepare(
+          `SELECT c.id
+           FROM dm_conversations c
+           JOIN projects p ON p.id = c.project_id
+           LEFT JOIN project_members pm
+             ON pm.project_id = c.project_id
+            AND pm.user_id = ?
+            AND pm.membership_status = 'active'
+           WHERE c.kind = 'project'
+             AND c.id IN (${placeholders})
+             AND (p.owner_id = ? OR pm.user_id IS NOT NULL)`,
+        ).bind(auth.user.id, ...chunk, auth.user.id).all<{ id: string }>(),
       ]);
-      convRows.push(...conversations.results);
+      const accessibleProjectIds = new Set(projectAccess.results.map((row) => row.id));
+      convRows.push(...conversations.results.filter((conversation) =>
+        conversation.kind !== 'project' || accessibleProjectIds.has(conversation.id),
+      ));
       allParticipantRows.push(...participants.results);
       for (const message of lastMessages.results) lastMessageByConversation.set(message.conversation_id, message);
       for (const unread of unreadCounts.results) unreadCountByConversation.set(unread.conversation_id, Number(unread.cnt));
@@ -1998,6 +2039,9 @@ async function handleNetworkRouteInner(
     if (!part) {
       return jsonResponse({ error: 'You are not a member of this conversation.' }, 403, request, env, { noStore: true });
     }
+    if (!(await canAccessProjectConversation(db, convId, auth.user.id))) {
+      return jsonResponse({ error: 'You must remain an active project member to access this conversation.' }, 403, request, env, { noStore: true });
+    }
     const q = (url.searchParams.get('q') ?? '').trim();
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 50));
     const msgRes = q
@@ -2085,6 +2129,9 @@ async function handleNetworkRouteInner(
     ]);
     if (!part || !conv) {
       return jsonResponse({ error: 'You are not a member of this conversation.' }, 403, request, env, { noStore: true });
+    }
+    if (!(await canAccessProjectConversation(db, convId, auth.user.id))) {
+      return jsonResponse({ error: 'You must remain an active project member to access this conversation.' }, 403, request, env, { noStore: true });
     }
     const body = await readJsonBody<{ body?: string; replyToId?: string; clientMessageId?: string }>(request);
     if (!body.ok) return jsonResponse({ error: body.error }, body.status, request, env, { noStore: true });
