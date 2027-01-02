@@ -428,12 +428,8 @@ export function buildEnclosedMegabuildingShell(
   const skyW = spec.atriumWidthM + 4;
   const skyD = spec.atriumDepthM + 4;
 
-  const skylight = new THREE.Mesh(
-    trackGeo(geos, new THREE.BoxGeometry(skyW, 0.25, skyD)),
-    mats.structuralGlass,
-  );
-  skylight.position.set(0, h + 1.2, 0);
-  lod3Group.add(skylight);
+  // The glass skylight is rendered from the shared spec above, alongside its
+  // ceiling collider. Do not add a second untracked pane here.
 
   // Batch repeated skylight steel ribs into InstancedMesh
   for (let rx = -skyW * 0.5 + 4; rx < skyW * 0.5; rx += 6) {
