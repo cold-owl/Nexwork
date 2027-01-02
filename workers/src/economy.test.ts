@@ -334,6 +334,21 @@ test('approved pending DP rewards recover interrupted claims and ledger finaliza
     // Simulate a crash after the atomic pending -> approved claim but before DP issuance.
     insertApprovedReward('pend-recovery-before-ledger', 'ev-recovery-before-ledger', 20);
 
+    // A temporary policy pause must not undo the approval lock or release it to
+    // another moderator. The original reviewer can retry after the policy is restored.
+    db.raw.prepare("UPDATE dp_reward_policies SET active = 0 WHERE policy_key = 'community_contribution'").run();
+    const pausedRecovery = await reqJson(env, '/api/admin/economy/pending/pend-recovery-before-ledger/review', {
+      method: 'POST',
+      token: reviewer.token,
+      body: { decision: 'approve', note: 'retry while policy paused' },
+    });
+    assert.equal(pausedRecovery.status, 403);
+    assert.equal(
+      (db.raw.prepare("SELECT status FROM dp_pending_rewards WHERE id = 'pend-recovery-before-ledger'").get() as { status: string }).status,
+      'approved',
+    );
+    db.raw.prepare("UPDATE dp_reward_policies SET active = 1 WHERE policy_key = 'community_contribution'").run();
+
     const takeoverAttempt = await reqJson(env, '/api/admin/economy/pending/pend-recovery-before-ledger/review', {
       method: 'POST',
       token: otherModerator.token,
