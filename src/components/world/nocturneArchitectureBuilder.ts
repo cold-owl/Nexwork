@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { MegabuildingSpec } from '../../lib/nocturneBuildingSpecs';
+import { getRoofMountedFeatureCenterY, type MegabuildingSpec } from '../../lib/nocturneBuildingSpecs';
 import type { NocturneMaterialLibrary } from './nocturneMaterials';
 import {
   InteriorInstanceBatcher,
@@ -844,7 +844,7 @@ export function buildEnclosedMegabuildingShell(
       lod3Group.add(skylight);
     }
     // Roof garden deck over central terrace
-    addScaledBox(lod3Group, unitBox, 26, 0.6, 28, mats.parkTurf, -w * 0.04, h + 1.4, d * 0.24, false, true);
+    addScaledBox(lod3Group, unitBox, 26, 0.6, 28, mats.parkTurf, -w * 0.04, getRoofMountedFeatureCenterY(h, 0.6), d * 0.24, false, true);
     // Primary sculpted Milestone Glass Tower (East-North)
     const t1x = w * 0.31;
     const t1z = -d * 0.14;
@@ -1182,8 +1182,8 @@ export function buildEnclosedMegabuildingShell(
     }
     // Sweeping rooftop water reflection basins & landscaped emerald turf plazas
     for (const sz of [-1, 1]) {
-      addScaledBox(lod3Group, unitBox, w * 0.68, 0.52, 10.0, mats.parkTurf, 0, h + 1.4, sz * (d * 0.34), false, true);
-      addScaledBox(lod3Group, unitBox, w * 0.44, 0.58, 3.2, mats.waterSurface, 0, h + 1.46, sz * (d * 0.34), false, false);
+      addScaledBox(lod3Group, unitBox, w * 0.68, 0.52, 10.0, mats.parkTurf, 0, getRoofMountedFeatureCenterY(h, 0.52), sz * (d * 0.34), false, true);
+      addScaledBox(lod3Group, unitBox, w * 0.44, 0.58, 3.2, mats.waterSurface, 0, getRoofMountedFeatureCenterY(h, 0.58), sz * (d * 0.34), false, false);
     }
   } else if (spec.style === 'arena-frontier') {
     // FRONTIER — Experimental Tech & Industrial Megastructure: 4 massive leaning mega-pylon buttresses,
@@ -1300,8 +1300,8 @@ export function buildEnclosedMegabuildingShell(
     // double cantilevered halo decks, arched-glass Lecture Hall wing, Research Tower with floating lab pods,
     // twin Seminar Pavilions, 4 elevated glass skybridges, and an elevated landscaped Quad Sky-Garden!
     // 1. Elevated Landscaped Central Quad Sky-Garden & Reflecting Courtyard Pool
-    addScaledBox(lod3Group, unitBox, w * 0.56, 0.55, d * 0.52, mats.parkTurf, 0, h + 1.2, 8, false, true);
-    addScaledBox(lod3Group, unitBox, 16, 0.62, 11, mats.waterSurface, 0, h + 1.26, 12, false, false);
+    addScaledBox(lod3Group, unitBox, w * 0.56, 0.55, d * 0.52, mats.parkTurf, 0, getRoofMountedFeatureCenterY(h, 0.55), 8, false, true);
+    addScaledBox(lod3Group, unitBox, 16, 0.62, 11, mats.waterSurface, 0, getRoofMountedFeatureCenterY(h, 0.62), 12, false, false);
     for (const [gx, gz] of [[-16, 12], [16, 12], [-18, 2], [18, 2]] as const) {
       const tree = new THREE.Mesh(trackGeo(geos, new THREE.DodecahedronGeometry(3.4, 1)), mats.foliageCanopy);
       tree.position.set(gx, h + 4.4, gz);
