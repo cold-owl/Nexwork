@@ -1972,9 +1972,8 @@ async function handleNetworkRouteInner(
       ).bind(projectId, ...participantIds).all<{ user_id: string }>();
       const activeMembers = new Set(memberships.results.map((member) => member.user_id));
       activeMembers.add(project.owner_id);
-      const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
       const missingMembership = participantIds.filter((userId) => !activeMembers.has(userId));
-      if (missingMembership.length > 0 && !isPlatformManager) {
+      if (missingMembership.length > 0) {
         return jsonResponse({ error: 'Every participant must own or actively belong to the selected project.' }, 403, request, env, { noStore: true });
       }
     }
