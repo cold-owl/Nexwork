@@ -389,7 +389,7 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
         projectSlug: 'draft-opportunity-project',
         title: 'Draft Project Role',
         roleTitle: 'Private Contributor',
-        compensationType: 'unpaid',
+        compensationType: 'unpaid_open_source',
         description: 'A published opportunity attached to a draft project must remain private.',
       },
     });
