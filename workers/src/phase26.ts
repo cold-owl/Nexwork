@@ -1283,9 +1283,16 @@ export async function handlePhase26WorkerRoute(
 
   // Helper lookups for project-scoped D1 routes
   const getProjectBySlug = async (slug: string) =>
-    env.DB.prepare('SELECT id, slug, name, owner_id FROM projects WHERE slug = ?')
+    env.DB.prepare('SELECT id, slug, name, owner_id, visibility, is_draft FROM projects WHERE slug = ?')
       .bind(slug)
-      .first<{ id: string; slug: string; name: string; owner_id: string }>();
+      .first<{
+        id: string;
+        slug: string;
+        name: string;
+        owner_id: string;
+        visibility: 'public' | 'unlisted';
+        is_draft: number;
+      }>();
 
   const getMemberRole = async (projectId: string, userId: string, ownerId: string): Promise<string | null> => {
     if (ownerId === userId) return 'owner';
@@ -2754,24 +2761,48 @@ export async function handlePhase26WorkerRoute(
   // Phase 3: Attachments metadata list (GET /attachments; binary uploads still honestly require R2)
   const attListMatch = /^\/api\/projects\/([^/]+)\/attachments$/.exec(pathname);
   if (attListMatch && method === 'GET') {
+    const auth = await requireAuth();
+    if (!auth.user) return auth.response;
     const project = await getProjectBySlug(decodeURIComponent(attListMatch[1]));
-    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+
+    const role = await getMemberRole(project.id, auth.user.id, project.owner_id);
+    const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
+    const isProjectMember = role !== null;
+    const canViewProject =
+      isPlatformManager || isProjectMember || (project.visibility === 'public' && project.is_draft === 0);
+    if (!canViewProject) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
+    const canViewMaintainerAttachments = isPlatformManager || isMaintainer(role);
     try {
       const res = await env.DB.prepare(
         `SELECT id, project_id, uploader_id, original_name, object_key, mime_type, size_bytes, visibility, storage_backend, created_at
-         FROM project_attachments WHERE project_id = ? ORDER BY created_at DESC LIMIT 100`
-      ).bind(project.id).all<Record<string, unknown>>();
-      const attachments = res.results.map((r) => ({
-        id: r.id,
-        projectId: r.project_id,
-        uploaderId: r.uploader_id,
-        originalName: r.original_name,
-        objectKey: r.object_key,
-        mimeType: r.mime_type,
-        sizeBytes: r.size_bytes,
-        visibility: r.visibility,
-        storageBackend: r.storage_backend,
-        createdAt: r.created_at,
+         FROM project_attachments
+         WHERE project_id = ?
+           AND (
+             (visibility = 'public' AND ? = 1)
+             OR (visibility = 'project' AND ? = 1)
+             OR (visibility = 'maintainer' AND ? = 1)
+           )
+         ORDER BY created_at DESC LIMIT 100`
+      ).bind(
+        project.id,
+        project.visibility === 'public' && project.is_draft === 0 ? 1 : 0,
+        isProjectMember || isPlatformManager ? 1 : 0,
+        canViewMaintainerAttachments ? 1 : 0,
+      ).all<Record<string, unknown>>();
+      const attachments = res.results.map((row) => ({
+        id: row.id,
+        projectId: row.project_id,
+        uploaderId: row.uploader_id,
+        originalName: row.original_name,
+        objectKey: row.object_key,
+        mimeType: row.mime_type,
+        sizeBytes: row.size_bytes,
+        visibility: row.visibility,
+        storageBackend: row.storage_backend,
+        createdAt: row.created_at,
       }));
       return jsonResponse(
         {
@@ -2781,7 +2812,8 @@ export async function handlePhase26WorkerRoute(
         },
         200,
         request,
-        env
+        env,
+        { noStore: true },
       );
     } catch (err) {
       if (isMissingTableError(err)) return unappliedMigrationResponse(request, env, '0006_phase3_knowledge.sql');
