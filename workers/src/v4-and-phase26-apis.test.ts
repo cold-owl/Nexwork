@@ -229,7 +229,9 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
   assert.equal(delDep.status, 200);
 
   // Task templates RBAC: contributor forbidden, owner allowed
-  const listTpl = await api(env, 'GET', '/api/projects/alpha-proj/task-templates');
+  const listTpl = await api(env, 'GET', '/api/projects/alpha-proj/task-templates', {
+    cookie: owner.cookie,
+  });
   assert.equal(listTpl.status, 200);
   assert.ok(Array.isArray(listTpl.json.templates) && listTpl.json.templates.length > 0);
 
