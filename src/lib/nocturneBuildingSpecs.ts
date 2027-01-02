@@ -841,7 +841,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   // 7. Enclosed Glass Elevator Shaft on the NE side of the atrium serving ALL floors
   // (bounds pre-computed above so upper floor slabs cut out cleanly around the shaft)
   // Solid side walls of elevator shaft (west side left open as doorSide = 'west')
-  const elH = shellH - 1.2;
+  const elH = shellH;
   walls.push(
     { id: `${t.districtId}:el:n`, x: elCenterX, y: elH * 0.5, z: elMinZ, w: 4.4, h: elH, d: 0.35, kind: 'partition' },
     { id: `${t.districtId}:el:s`, x: elCenterX, y: elH * 0.5, z: elMaxZ, w: 4.4, h: elH, d: 0.35, kind: 'partition' },
@@ -1483,8 +1483,8 @@ export function buildMasterPhysicsWorld(): {
         id: `${landingDoorId}:col`,
         category: 'door',
         doorId: landingDoorId,
-        minX: ox + b.elevator.localMinX - 0.12,
-        maxX: ox + b.elevator.localMinX + 0.12,
+        minX: ox + b.elevator.localMinX,
+        maxX: ox + b.elevator.localMinX + 0.24,
         minY: floor.elevationY,
         maxY: floor.elevationY + 2.45,
         minZ: oz + b.elevator.localMinZ,
@@ -1493,7 +1493,7 @@ export function buildMasterPhysicsWorld(): {
       registerCollider(collider);
       doors.push({
         id: landingDoorId,
-        centerX: ox + b.elevator.localMinX,
+        centerX: ox + b.elevator.localMinX + 0.12,
         centerY: floor.elevationY,
         centerZ: oz + elevatorCenterZ,
         slideAxis: 'z',
