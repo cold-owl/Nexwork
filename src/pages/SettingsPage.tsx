@@ -82,6 +82,7 @@ function isSafeGithubAvatarUrl(raw: string | null | undefined): boolean {
 
 export default function SettingsPage() {
   const { user, authLoading, logout } = useAuth();
+  const currentUserId = user?.id ?? null;
   const navigate = useNavigate();
 
   const [integrations, setIntegrations] = useState<IntegrationStatus | null>(null);
@@ -138,29 +139,61 @@ export default function SettingsPage() {
       window.history.replaceState({}, '', nextUrl);
     }
 
-    Promise.all([
-      apiRequest<IntegrationStatus>('/api/config/integrations').catch(() => null),
-      apiRequest<{ configured: boolean; provider: string | null; model: string | null; message: string }>('/api/ai/status').catch(() => null),
-      apiRequest<GithubOAuthStatusResponse>('/api/github/status').catch(() => null),
-      user ? apiRequest<{ account: GithubLinkedAccount | null }>('/api/github/connection').catch(() => null) : Promise.resolve(null),
-    ]).then(([cfg, ai, gh, conn]) => {
+    // Never retain a previous account's linked GitHub identity while a new
+    // account is being loaded (or after logout).
+    setGithubAccount(null);
+    setGithubEmails([]);
+
+    const controller = new AbortController();
+    let disposed = false;
+    const isCurrent = () => !disposed && !controller.signal.aborted;
+    const requestOptions = { signal: controller.signal };
+
+    void Promise.all([
+      apiRequest<IntegrationStatus>('/api/config/integrations', requestOptions).catch(() => null),
+      apiRequest<{ configured: boolean; provider: string | null; model: string | null; message: string }>(
+        '/api/ai/status',
+        requestOptions,
+      ).catch(() => null),
+      apiRequest<GithubOAuthStatusResponse>('/api/github/status', requestOptions).catch(() => null),
+      currentUserId
+        ? apiRequest<{ account: GithubLinkedAccount | null }>('/api/github/connection', requestOptions).catch(() => null)
+        : Promise.resolve(null),
+    ]).then(async ([cfg, ai, gh, conn]) => {
+      if (!isCurrent()) return;
       if (cfg) setIntegrations(cfg);
       if (ai) setAiStatus(ai);
       if (gh) setGithubStatus(gh);
-      if (conn) {
-        setGithubAccount(conn.account);
-        if (conn.account?.hasToken) {
-          apiRequest<{ profile?: { emails?: Array<{ email: string; primary: boolean; verified: boolean }> } }>('/api/github/profile')
-            .then((p) => {
-              if (Array.isArray(p.profile?.emails)) setGithubEmails(p.profile.emails);
-            })
-            .catch(() => setGithubEmails([]));
-        } else {
-          setGithubEmails([]);
-        }
+
+      if (!currentUserId) {
+        setGithubAccount(null);
+        setGithubEmails([]);
+        return;
+      }
+
+      if (!conn) return;
+      setGithubAccount(conn.account);
+      if (!conn.account?.hasToken) {
+        setGithubEmails([]);
+        return;
+      }
+
+      try {
+        const profile = await apiRequest<{
+          profile?: { emails?: Array<{ email: string; primary: boolean; verified: boolean }> };
+        }>('/api/github/profile', requestOptions);
+        if (!isCurrent()) return;
+        setGithubEmails(Array.isArray(profile.profile?.emails) ? profile.profile.emails : []);
+      } catch {
+        if (isCurrent()) setGithubEmails([]);
       }
     });
-  }, [user]);
+
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [currentUserId]);
 
   const handleConnectGithub = async (tierOverride?: string) => {
     if (githubConnectInFlight.current || githubBusy) return;
