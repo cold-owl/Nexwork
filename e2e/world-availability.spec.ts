@@ -128,8 +128,65 @@ test.describe('Adaptive Draftwork World across desktop, tablet, and mobile', () 
       { timeout: 15_000 },
     );
 
-    const authoritativeCanvases = await page.locator('[data-world-suppressed] canvas[data-engine^="three"]').count();
-    expect(authoritativeCanvases, 'Desktop must never mount duplicate authoritative Three.js world renderers').toBeLessThanOrEqual(1);
+    const worldCanvas = page.locator('canvas[data-testid="draftwork-world-canvas"]');
+    const initialCanvasCount = await worldCanvas.count();
+    expect(initialCanvasCount, 'Desktop must never mount duplicate Three.js canvases').toBeLessThanOrEqual(1);
+
+    const hadWebGlRenderer = initialCanvasCount === 1;
+    let initialContextLossCount = 0;
+    if (hadWebGlRenderer) {
+      await expect(worldCanvas).toBeVisible();
+      const initialDebug = await page.evaluate(() => {
+        const debug = (window as unknown as {
+          __draftworkWorldDebug?: () => {
+            contextLost?: boolean;
+            blinkDiagnostics?: {
+              context?: { status?: string; lossCount?: number; restoreCount?: number };
+            };
+          };
+        }).__draftworkWorldDebug?.();
+        if (!debug?.blinkDiagnostics?.context) return null;
+        return {
+          contextLost: Boolean(debug.contextLost),
+          status: debug.blinkDiagnostics.context.status ?? null,
+          lossCount: debug.blinkDiagnostics.context.lossCount ?? 0,
+          restoreCount: debug.blinkDiagnostics.context.restoreCount ?? 0,
+        };
+      });
+      expect(initialDebug, 'A mounted 3D renderer must expose World stability diagnostics').not.toBeNull();
+      expect(initialDebug!.contextLost, 'WebGL context must be healthy at first observation').toBe(false);
+      expect(initialDebug!.status).toBe('healthy');
+      initialContextLossCount = initialDebug!.lossCount;
+
+      // Hold the scene idle long enough to catch context loss/restore loops and
+      // renderer remounts that a one-frame smoke assertion would miss.
+      await page.waitForTimeout(2_000);
+      const stableDebug = await page.evaluate(() => {
+        const debug = (window as unknown as {
+          __draftworkWorldDebug?: () => {
+            contextLost?: boolean;
+            blinkDiagnostics?: {
+              context?: { status?: string; lossCount?: number; restoreCount?: number };
+            };
+          };
+        }).__draftworkWorldDebug?.();
+        if (!debug?.blinkDiagnostics?.context) return null;
+        return {
+          contextLost: Boolean(debug.contextLost),
+          status: debug.blinkDiagnostics.context.status ?? null,
+          lossCount: debug.blinkDiagnostics.context.lossCount ?? 0,
+          restoreCount: debug.blinkDiagnostics.context.restoreCount ?? 0,
+        };
+      });
+      expect(stableDebug, 'World diagnostics must remain available during idle').not.toBeNull();
+      expect(stableDebug!.contextLost).toBe(false);
+      expect(stableDebug!.status).toBe('healthy');
+      expect(stableDebug!.lossCount, 'WebGL must not lose its context while the World is idle').toBe(initialContextLossCount);
+      await expect(worldCanvas).toHaveCount(1);
+      await expect(worldCanvas).toBeVisible();
+    } else {
+      await expect(page.getByTestId('draftwork-world-fallback')).toBeVisible();
+    }
 
     await page.getByTestId('location-switcher-button').click();
     await expect(page.getByTestId('location-switcher-drawer')).toBeVisible();
@@ -137,8 +194,12 @@ test.describe('Adaptive Draftwork World across desktop, tablet, and mobile', () 
     await page.waitForURL(/\/discover/, { timeout: 10_000 });
     await page.waitForTimeout(500);
 
-    const afterNavCanvases = await page.locator('[data-world-suppressed] canvas[data-engine^="three"]').count();
-    expect(afterNavCanvases, 'Route transition must preserve one authoritative renderer').toBeLessThanOrEqual(1);
+    if (hadWebGlRenderer) {
+      await expect(worldCanvas, 'Route changes must preserve the authoritative renderer').toHaveCount(1);
+      await expect(worldCanvas).toBeVisible();
+    } else {
+      await expect(page.getByTestId('draftwork-world-fallback')).toBeVisible();
+    }
 
     expect(monitor.pageErrors, 'Unexpected page errors on desktop').toEqual([]);
     expect(monitor.apiServerErrors, 'Unexpected 5xx API errors on desktop').toEqual([]);
