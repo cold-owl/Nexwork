@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { apiRequest, clearInflightApiRequests, getAuthToken, getSessionTransport, setAuthToken } from '../services/api';
 import type { PublicUser } from '../types/domain';
 
@@ -25,6 +25,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authLoading, setAuthLoading] = useState<boolean>(
     () => getSessionTransport() !== 'bearer' || Boolean(getAuthToken()),
   );
+  // Every identity-changing action advances the epoch. Older /me/login requests
+  // may still resolve at the network layer, but can no longer overwrite the
+  // currently selected account.
+  const authEpochRef = useRef(0);
+  const activeUserRef = useRef<PublicUser | null>(null);
+  const commitUser = useCallback((nextUser: PublicUser | null) => {
+    activeUserRef.current = nextUser;
+    setUser(nextUser);
+  }, []);
 
   useEffect(() => {
     const transport = getSessionTransport();
@@ -33,41 +42,48 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const requestEpoch = ++authEpochRef.current;
     let cancelled = false;
+    const isCurrentRequest = () => !cancelled && authEpochRef.current === requestEpoch;
     apiRequest<{ user: PublicUser | null }>('/api/auth/me')
       .then((res) => {
-        if (!cancelled) {
-          setUser(res.user);
-        }
+        if (isCurrentRequest()) commitUser(res.user);
       })
       .catch(() => {
-        if (!cancelled) {
-          setUser(null);
-        }
+        if (isCurrentRequest()) commitUser(null);
       })
       .finally(() => {
-        if (!cancelled) {
-          setAuthLoading(false);
-        }
+        if (isCurrentRequest()) setAuthLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [commitUser]);
 
   const login = useCallback(async (email: string, password: string) => {
-    const res = await apiRequest<{ user: PublicUser; token?: string }>('/api/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    });
+    const requestEpoch = ++authEpochRef.current;
     clearInflightApiRequests();
-    if (res.token) {
-      setAuthToken(res.token);
+    try {
+      const res = await apiRequest<{ user: PublicUser; token?: string }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      });
+      if (authEpochRef.current === requestEpoch) {
+        clearInflightApiRequests();
+        // Same-origin cookie-only responses intentionally omit the token. Clear
+        // any previous account's in-memory bearer token so it cannot outrank the
+        // newly-issued HttpOnly cookie in dual session mode.
+        setAuthToken(res.token ?? null);
+        commitUser(res.user);
+        setAuthLoading(false);
+      }
+      return res.user;
+    } catch (error) {
+      if (authEpochRef.current === requestEpoch) setAuthLoading(false);
+      throw error;
     }
-    setUser(res.user);
-    return res.user;
-  }, []);
+  }, [commitUser]);
 
   const register = useCallback(
     async (payload: {
@@ -77,39 +93,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       password: string;
       skills: string[];
     }) => {
-      const res = await apiRequest<{ user: PublicUser; token?: string }>('/api/auth/register', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      const requestEpoch = ++authEpochRef.current;
       clearInflightApiRequests();
-      if (res.token) {
-        setAuthToken(res.token);
+      try {
+        const res = await apiRequest<{ user: PublicUser; token?: string }>('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        if (authEpochRef.current === requestEpoch) {
+          clearInflightApiRequests();
+          setAuthToken(res.token ?? null);
+          commitUser(res.user);
+          setAuthLoading(false);
+        }
+        return res.user;
+      } catch (error) {
+        if (authEpochRef.current === requestEpoch) setAuthLoading(false);
+        throw error;
       }
-      setUser(res.user);
-      return res.user;
     },
-    [],
+    [commitUser],
   );
 
   const logout = useCallback(async () => {
+    const requestEpoch = ++authEpochRef.current;
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {
       // Clear local session regardless of network error
     }
+    if (authEpochRef.current !== requestEpoch) return;
     clearInflightApiRequests();
     setAuthToken(null);
-    setUser(null);
-  }, []);
+    commitUser(null);
+    setAuthLoading(false);
+  }, [commitUser]);
 
   const refreshUser = useCallback((nextUser: PublicUser) => {
-    setUser((prev) => {
-      if (prev?.id !== nextUser.id) {
-        clearInflightApiRequests();
-      }
-      return nextUser;
-    });
-  }, []);
+    if (activeUserRef.current?.id !== nextUser.id) {
+      authEpochRef.current += 1;
+      clearInflightApiRequests();
+    }
+    commitUser(nextUser);
+  }, [commitUser]);
 
   const value = useMemo<AuthContextValue>(
     () => ({ user, authLoading, login, register, logout, refreshUser }),
