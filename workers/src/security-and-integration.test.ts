@@ -188,6 +188,147 @@ test('Worker enforces identity spoofing protection, unauthorized guards, and D1 
     const dbSpoof = db.prepare('SELECT platform_role FROM users WHERE id = ?').get(spoofBody.user.id) as { platform_role: string };
     assert.equal(dbSpoof.platform_role, 'user');
 
+    // Attachment metadata must follow project and attachment visibility, not merely a known slug.
+    const projectNow = new Date().toISOString();
+    const insertAttachmentProject = db.prepare(
+      `INSERT INTO projects (
+        id, slug, owner_id, name, short_description, full_description, category,
+        project_type, maturity_level, difficulty, visibility, license,
+        accepting_contributors, beginners_welcome, collaborators_sought,
+        repository_url, getting_started, goals_json, contribution_guidelines,
+        code_of_conduct, banner_url, is_draft, is_demo, last_activity_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'new_idea', 'idea', 'beginner', ?, 'MIT', 1, 1, 3,
+                NULL, '', '[]', '', '', NULL, ?, 0, ?, ?, ?)`,
+    );
+    insertAttachmentProject.run(
+      'attachment-public-project',
+      'attachment-public-project',
+      alice.userId,
+      'Public Attachment Project',
+      'Public attachment test',
+      'Project fixture for attachment access checks.',
+      'engineering',
+      'public',
+      0,
+      projectNow,
+      projectNow,
+      projectNow,
+    );
+    const insertAttachment = db.prepare(
+      `INSERT INTO project_attachments
+        (id, project_id, uploader_id, original_name, object_key, mime_type, size_bytes, visibility, storage_backend, created_at)
+       VALUES (?, ?, ?, ?, ?, 'text/plain', 16, ?, 'r2_pending', ?)`,
+    );
+    insertAttachment.run(
+      'attachment-public',
+      'attachment-public-project',
+      alice.userId,
+      'public.txt',
+      'projects/attachment-public-project/public.txt',
+      'public',
+      projectNow,
+    );
+    insertAttachment.run(
+      'attachment-project',
+      'attachment-public-project',
+      alice.userId,
+      'project.txt',
+      'projects/attachment-public-project/project.txt',
+      'project',
+      projectNow,
+    );
+    insertAttachment.run(
+      'attachment-maintainer',
+      'attachment-public-project',
+      alice.userId,
+      'maintainer.txt',
+      'projects/attachment-public-project/maintainer.txt',
+      'maintainer',
+      projectNow,
+    );
+
+    const anonymousAttachmentList = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/attachments'),
+      env,
+    );
+    assert.equal(anonymousAttachmentList.status, 401);
+
+    const bobAttachmentList = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/attachments', {
+        headers: { authorization: `Bearer ${bob.token}` },
+      }),
+      env,
+    );
+    assert.equal(bobAttachmentList.status, 200);
+    const bobAttachments = (await bobAttachmentList.json()) as {
+      attachments: Array<{ id: string; visibility: string }>;
+    };
+    assert.deepEqual(
+      bobAttachments.attachments.map((attachment) => [attachment.id, attachment.visibility]),
+      [['attachment-public', 'public']],
+    );
+
+    const aliceAttachmentList = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project/attachments', {
+        headers: { authorization: `Bearer ${alice.token}` },
+      }),
+      env,
+    );
+    assert.equal(aliceAttachmentList.status, 200);
+    const aliceAttachments = (await aliceAttachmentList.json()) as {
+      attachments: Array<{ id: string; visibility: string }>;
+    };
+    assert.deepEqual(
+      aliceAttachments.attachments.map((attachment) => [attachment.id, attachment.visibility]).sort(),
+      [
+        ['attachment-maintainer', 'maintainer'],
+        ['attachment-project', 'project'],
+        ['attachment-public', 'public'],
+      ],
+    );
+
+    insertAttachmentProject.run(
+      'attachment-draft-project',
+      'attachment-draft-project',
+      alice.userId,
+      'Draft Attachment Project',
+      'Private attachment test',
+      'Draft project fixture for attachment access checks.',
+      'engineering',
+      'unlisted',
+      1,
+      projectNow,
+      projectNow,
+      projectNow,
+    );
+    insertAttachment.run(
+      'attachment-draft-private',
+      'attachment-draft-project',
+      alice.userId,
+      'draft-private.txt',
+      'projects/attachment-draft-project/draft-private.txt',
+      'maintainer',
+      projectNow,
+    );
+    const bobDraftAttachments = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-draft-project/attachments', {
+        headers: { authorization: `Bearer ${bob.token}` },
+      }),
+      env,
+    );
+    assert.equal(bobDraftAttachments.status, 404);
+    const aliceDraftAttachments = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-draft-project/attachments', {
+        headers: { authorization: `Bearer ${alice.token}` },
+      }),
+      env,
+    );
+    assert.equal(aliceDraftAttachments.status, 200);
+    const aliceDraftBody = (await aliceDraftAttachments.json()) as {
+      attachments: Array<{ id: string }>;
+    };
+    assert.deepEqual(aliceDraftBody.attachments.map((attachment) => attachment.id), ['attachment-draft-private']);
+
     // 2. Unauthorized admin, OAuth, and steward room boundaries (401 anon, 403 member)
     const restrictedGets = [
       '/api/admin/overview',
