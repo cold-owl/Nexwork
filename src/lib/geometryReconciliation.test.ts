@@ -17,12 +17,14 @@ import {
   type AABBCollider,
 } from './nocturnePhysics.ts';
 import { computeSafeThirdPersonDistance } from './thirdPersonCamera.ts';
-import { getMasterplanLayout } from './worldCollisionRegistry.ts';
+import { getMasterplanLayout, getTrimmedRoadSegments } from './worldCollisionRegistry.ts';
 import {
   BENCH_BACKREST_TOP_EXTENSION_M,
   CIVIC_PORTICO_GEOMETRY,
   CIVIC_STREETLIGHT_GEOMETRY,
+  BRIDGE_DECK_STANDARD,
   CIVIC_PLAZA_LAYOUT,
+  getBridgeSidewalkTopY,
   getCivicPlazaWaterSurfaceY,
   COMMUNITY_THEATRE_GEOMETRY,
   DRAFTWORK_CAFETERIA_ARCH,
@@ -205,20 +207,81 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
       assert.equal(plinth.x, light.x);
       assert.equal(plinth.z, light.z);
       assert.equal(plinth.radius, CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM);
-      assert.equal(plinth.minY, 0);
-      assert.equal(plinth.maxY, CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM);
+      assert.equal(plinth.minY, light.baseY);
+      assert.equal(plinth.maxY, light.baseY + CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM);
       assert.equal(pole.x, light.x);
       assert.equal(pole.z, light.z);
       assert.equal(pole.radius, CIVIC_STREETLIGHT_GEOMETRY.poleBottomRadiusM);
       assert.equal(
         pole.minY,
-        CIVIC_STREETLIGHT_GEOMETRY.poleCenterY - CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
+        light.baseY + CIVIC_STREETLIGHT_GEOMETRY.poleCenterY - CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
       );
       assert.equal(
         pole.maxY,
-        CIVIC_STREETLIGHT_GEOMETRY.poleCenterY + CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
+        light.baseY + CIVIC_STREETLIGHT_GEOMETRY.poleCenterY + CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
       );
       assert.ok(pole.radius < plinth.radius, 'shaft collider must not inherit the plinth width');
+    }
+  });
+
+  it('mounts bridge streetlights on the raised sidewalk and clear of pedestrian paths and parapets', () => {
+    const { physicsWorld } = buildMasterPhysicsWorld();
+    const layout = getMasterplanLayout();
+    const bridgeLights = layout.streetLights.filter((light) => light.baseY > 0);
+    const bridges = getTrimmedRoadSegments(layout.roadSegments).filter((road) => road.seg.kind === 'bridge');
+    assert.ok(bridgeLights.length > 0, 'expected dedicated raised bridge luminaires');
+    assert.ok(bridges.length > 0, 'expected elevated road bridges');
+
+    const sidewalkTopY = getBridgeSidewalkTopY();
+    assert.equal(
+      sidewalkTopY,
+      BRIDGE_DECK_STANDARD.deckGroupY +
+        BRIDGE_DECK_STANDARD.sidewalkCenterY +
+        BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5,
+    );
+
+    for (const light of bridgeLights) {
+      assert.equal(light.baseY, sidewalkTopY, `${light.id} must sit on the raised sidewalk`);
+      const bridge = bridges.find((road) => {
+        const along = (light.x - road.sx) * road.ux + (light.z - road.sz) * road.uz;
+        const cross = Math.abs(
+          (light.x - road.sx) * -road.uz + (light.z - road.sz) * road.ux,
+        );
+        return along >= 0 && along <= road.length && cross < road.seg.widthM * 0.5 + 6;
+      });
+      assert.ok(bridge, `${light.id} must belong to a trimmed bridge segment`);
+      const offsetFromRoadEdge = Math.abs(
+        (light.x - bridge!.sx) * -bridge!.uz + (light.z - bridge!.sz) * bridge!.ux,
+      ) - bridge!.seg.widthM * 0.5;
+      assert.ok(
+        Math.abs(offsetFromRoadEdge - BRIDGE_DECK_STANDARD.streetlightOffsetFromRoadEdgeM) < 0.02,
+        `${light.id} must use the bridge sidewalk mounting offset`,
+      );
+
+      const parapetCenterOffsetM = bridge!.seg.widthM * 0.5 + 3.95;
+      const fixtureToParapetM = parapetCenterOffsetM -
+        (bridge!.seg.widthM * 0.5 + BRIDGE_DECK_STANDARD.streetlightOffsetFromRoadEdgeM);
+      assert.ok(
+        fixtureToParapetM >
+          CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM + 0.14 + 0.2,
+        `${light.id} plinth must clear the parapet collider`,
+      );
+      assert.ok(
+        BRIDGE_DECK_STANDARD.streetlightOffsetFromRoadEdgeM -
+          BRIDGE_DECK_STANDARD.sidewalkCenterOffsetM >
+          0.3 + CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM + 0.1,
+        `${light.id} plinth must clear the pedestrian centerline`,
+      );
+
+      const plinth = (physicsWorld.cylinders ?? []).find((c) => c.id === light.id);
+      const shaft = (physicsWorld.cylinders ?? []).find((c) => c.id === `streetlight-shaft:${light.id}`);
+      assert.ok(plinth && shaft, `${light.id} must register both raised collision volumes`);
+      assert.equal(plinth!.minY, sidewalkTopY);
+      assert.equal(plinth!.maxY, sidewalkTopY + CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM);
+      assert.ok(
+        shaft!.minY > BRIDGE_DECK_STANDARD.deckTopY,
+        `${light.id} pole shaft must begin above the raised deck, not pierce it`,
+      );
     }
   });
 
