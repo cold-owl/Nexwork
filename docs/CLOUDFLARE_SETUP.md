@@ -10,7 +10,7 @@
 - **Migrations directory:** `database/migrations/`
 - **Preview fallback:** Express API in `server.ts` and supporting `server/` stores; this is not the production Worker runtime.
 
-The repository currently contains migrations `0001`–`0033` (33 ordered migrations): `0031` (realtime single-use WebSocket tickets), `0032` (exact distributed sliding-window rate-limit events), and `0033` (account-scoped user personalization). CI rehearses the full migration sequence against SQLite; its reported table/index/trigger totals should be treated as generated verification output rather than hardcoded expectations. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
+The repository currently contains migrations `0001`–`0034` (34 ordered migrations): `0031` (realtime single-use WebSocket tickets), `0032` (exact distributed sliding-window rate-limit events), `0033` (account-scoped user personalization), and `0034` (optional per-version Academy learner profile snapshots). CI rehearses the full migration sequence against SQLite; its reported table/index/trigger totals should be treated as generated verification output rather than hardcoded expectations. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
 
 > **Safety:** Do not run remote migrations, remote seed commands, or deployments unless the user has explicitly approved that exact operation. The separate D1 provisioning guide describes the gates. Migration `0023_remove_legacy_currencies.sql` is destructive and requires its own additional approval.
 
@@ -31,6 +31,8 @@ After a separately approved remote migration, verify `GET /api/health` reports b
 ## Worker configuration and deployment
 
 Review `wrangler.toml` before any deployment. Confirm the Worker name, entrypoint, D1 binding and database ID, compatibility settings, and allowed origins against the intended environment.
+
+The root Worker configuration sets `keep_vars = true` and deliberately omits dashboard-managed plaintext values such as `APP_PUBLIC_URL`, `ALLOWED_ORIGINS`, and optional email sender/provider settings. Configure those values in the target Worker environment in the Cloudflare dashboard, or add explicit environment-specific values to Wrangler configuration. Do not reintroduce empty-string placeholders: any variable explicitly declared in a Wrangler `[vars]` block becomes configuration-owned and can replace the dashboard value on deploy. `keep_vars` preserves dashboard-managed values only when they are omitted from the configuration. Secrets remain separate and must be set with Wrangler secrets or the dashboard secret manager.
 
 A normal Worker deployment is a separate operation from D1 migration. Never add migration or seed commands to ordinary push/deploy automation. Do not deploy as part of documentation maintenance.
 
@@ -63,7 +65,7 @@ The Worker source contains GitHub OAuth handling with the canonical callback pat
 
 R2, KV and Durable Objects are not assumed to be configured merely because code or documentation mentions them. Verify `wrangler.toml` and the Cloudflare dashboard before relying on any binding.
 
-In `wrangler.toml`, `ALLOWED_ORIGINS`, `APP_PUBLIC_URL`, `EMAIL_PROVIDER`, and `EMAIL_FROM_ADDRESS` are currently empty strings and must be explicitly populated for the target environment. The Pages same-origin proxy (`functions/api/[[path]].ts`) enforces `Cache-Control: no-store` on private and readiness prefixes including `/api/realtime/`, `/api/economy/`, `/api/ai/`, `/api/hiring/`, `/api/freelance/`, `/api/disputes`, `/api/attribution-disputes`, `/api/email/`, `/api/health`, and `/api/notices/active`.
+The root `wrangler.toml` intentionally omits dashboard-managed values and enables `keep_vars = true`; configure `ALLOWED_ORIGINS` and `APP_PUBLIC_URL` in the target Worker environment as described above. Optional email variables may remain unset until an email provider is selected. The Pages same-origin proxy (`functions/api/[[path]].ts`) enforces `Cache-Control: no-store` on private and readiness prefixes including `/api/realtime/`, `/api/economy/`, `/api/ai/`, `/api/hiring/`, `/api/freelance/`, `/api/disputes`, `/api/attribution-disputes`, `/api/email/`, `/api/health`, and `/api/notices/active`.
 
 ### Enabling Durable Objects Realtime (currently disabled)
 
