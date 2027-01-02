@@ -22,8 +22,11 @@ import {
 } from './nocturnePhysics';
 
 /** Authoritative physical envelope for hover vehicles (never modified by cosmetics). */
-export const HOVER_VEHICLE_HALF_WIDTH_M = 0.92;
-export const HOVER_VEHICLE_HALF_LENGTH_M = 1.68;
+// Full dynamic OBB now encloses the rendered hard body, including the
+// forward splitter/lightbar and the outer stabilizer fins. Keep synchronized
+// with the mesh-envelope regression in phase3VehicleSystem.test.ts.
+export const HOVER_VEHICLE_HALF_WIDTH_M = 1.03;
+export const HOVER_VEHICLE_HALF_LENGTH_M = 1.95;
 export const HOVER_VEHICLE_HEIGHT_M = VEHICLE_COLLISION_HEIGHT_M;
 
 /**
