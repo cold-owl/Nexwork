@@ -18,6 +18,7 @@ import {
 } from './nocturnePhysics.ts';
 import { computeSafeThirdPersonDistance } from './thirdPersonCamera.ts';
 import {
+  CIVIC_PORTICO_GEOMETRY,
   CIVIC_PLAZA_LAYOUT,
   getCivicPlazaWaterSurfaceY,
   COMMUNITY_THEATRE_GEOMETRY,
@@ -161,6 +162,42 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
       );
     }
 
+  });
+
+  it('keeps all nine rendered portico piers aligned with their physical collision footprints', () => {
+    const { physicsWorld } = buildMasterPhysicsWorld();
+    for (const spec of MEGABUILDING_SPECS) {
+      const porticoWidth = spec.doorWidthM + CIVIC_PORTICO_GEOMETRY.widthBeyondDoorM;
+      const porticoHeight = spec.doorHeightM + CIVIC_PORTICO_GEOMETRY.heightBeyondDoorM;
+      for (const side of [-1, 1] as const) {
+        const sideLabel = side < 0 ? 'l' : 'r';
+        const plazaX = side * (
+          porticoWidth * 0.5 - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM
+        );
+        const plazaZ = CIVIC_PORTICO_GEOMETRY.depthM - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM;
+        const expected = civicPlazaLocalToWorldAABB(spec, {
+          id: `portico-pier-test-${sideLabel}`,
+          category: 'pillar',
+          role: 'solid',
+          plazaX,
+          plazaZ,
+          w: CIVIC_PORTICO_GEOMETRY.pierFootprintM,
+          d: CIVIC_PORTICO_GEOMETRY.pierFootprintM,
+          minY: 0,
+          maxY: porticoHeight + 0.08,
+        });
+        const actual = physicsWorld.colliders.find(
+          (collider) => collider.id === `${spec.districtId}:portico-pier:${sideLabel}`,
+        );
+        assert.ok(actual, `${spec.districtId} missing ${sideLabel} portico pier collider`);
+        for (const key of ['minX', 'maxX', 'minY', 'maxY', 'minZ', 'maxZ'] as const) {
+          assert.ok(
+            Math.abs(actual[key] - expected[key]) < 1e-6,
+            `${spec.districtId} ${sideLabel} portico ${key} mismatch: ${actual[key]} vs ${expected[key]}`,
+          );
+        }
+      }
+    }
   });
 
   it('registers reflecting pools, planters, and benches on all 9 civic plazas and blocks walking on water', () => {
