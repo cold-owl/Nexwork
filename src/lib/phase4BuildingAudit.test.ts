@@ -17,7 +17,7 @@ import {
   subtractSpanOpeningsFromSpan,
   validatePhysicsWorldColliders,
 } from './worldGeometryManifest.ts';
-import { getBuildingExteriorExitSpawnWorld, getPlazaSpawnWorld, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
+import { getBuildingExteriorExitSpawnWorld, getPlazaSpawnWorld, getRoofMountedFeatureCenterY, locatePlayerInWorld, MEGABUILDING_SPECS, buildMasterPhysicsWorld } from './nocturneBuildingSpecs.ts';
 import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneArtDirection.ts';
 import { buildDistrictChoreographyPath } from './nocturneChoreography.ts';
 import { getMasterplanCenterWorld, getMasterplanDistrictById } from './nocturneMasterplan.ts';
@@ -886,6 +886,23 @@ test('all buildings have rendered, collidable roof panels and skylight glass', (
   const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
   assert.match(architecture, /ws\.kind === 'ceiling'/);
   assert.match(architecture, /ws\.glazed \? mats\.structuralGlass : pal\.roof/);
+});
+
+test('roof gardens and pools sit above, not inside, the structural ceiling slab', () => {
+  const featureThicknesses = [0.6, 0.52, 0.58, 0.55, 0.62];
+  for (const building of MEGABUILDING_SPECS) {
+    for (const thickness of featureThicknesses) {
+      const centerY = getRoofMountedFeatureCenterY(building.shellHeightM, thickness);
+      const undersideY = centerY - thickness * 0.5;
+      assert.ok(
+        Math.abs(undersideY - (building.shellHeightM + 1.6)) < 1e-9,
+        `${building.districtId} roof feature penetrates or floats above its roof datum`,
+      );
+    }
+  }
+  const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
+  assert.ok((architecture.match(/getRoofMountedFeatureCenterY\(h,/g) ?? []).length >= 5,
+    'All five decorative roof garden and reflecting-pool surfaces must use the shared roof datum');
 });
 
 test('elevator shaft landing gates remain closed except at the aligned cabin floor', () => {
