@@ -188,11 +188,11 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
   // Project dependency graphs are authenticated reads; an active project member can load them.
   const anonDeps = await api(env, 'GET', '/api/projects/alpha-proj/tasks/dependencies');
   assert.equal(anonDeps.status, 401);
-  const memberDeps = await api(env, 'GET', '/api/projects/alpha-proj/tasks/dependencies', {
+  const memberDepsBefore = await api(env, 'GET', '/api/projects/alpha-proj/tasks/dependencies', {
     cookie: member.cookie,
   });
-  assert.equal(memberDeps.status, 200);
-  assert.deepEqual(memberDeps.json.watchedTaskIds, []);
+  assert.equal(memberDepsBefore.status, 200);
+  assert.deepEqual(memberDepsBefore.json.watchedTaskIds as string[], []);
 
   // Create dependency t-2 depends on t-1
   const addDep = await api(env, 'POST', '/api/projects/alpha-proj/tasks/t-2/dependencies', {
@@ -215,11 +215,11 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
   assert.equal(watchOn.status, 200);
   assert.equal(watchOn.json.watching, true);
 
-  const memberDeps = await api(env, 'GET', '/api/projects/alpha-proj/tasks/dependencies', {
+  const memberDepsAfter = await api(env, 'GET', '/api/projects/alpha-proj/tasks/dependencies', {
     cookie: member.cookie,
   });
-  assert.equal(memberDeps.status, 200);
-  assert.ok(memberDeps.json.watchedTaskIds.includes('t-1'));
+  assert.equal(memberDepsAfter.status, 200);
+  assert.ok((memberDepsAfter.json.watchedTaskIds as string[]).includes('t-1'));
 
   // Delete dependency
   const depId = addDep.json.dependency.id;
