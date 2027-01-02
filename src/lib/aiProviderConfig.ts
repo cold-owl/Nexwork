@@ -14,6 +14,8 @@
  *   decimal/hex/octal encodings, and internal hostnames.
  */
 
+import { ResponseBodyTooLargeError, fetchResponseWithTimeout } from './boundedFetch';
+
 export type CanonicalAiProvider =
   | 'gemini'
   | 'anthropic'
@@ -567,6 +569,8 @@ export function computeRetryDelayMs(attempt: number, policy: AiRetryPolicy = DEF
   return Math.max(0, Math.round(exp));
 }
 
+export const MAX_AI_RESPONSE_BYTES = 2 * 1024 * 1024;
+
 export async function fetchWithRetryPolicy(
   url: string,
   init: RequestInit,
@@ -584,10 +588,13 @@ export async function fetchWithRetryPolicy(
   let lastError: unknown = null;
 
   for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await doFetch(url, { ...init, redirect: 'manual', signal: controller.signal });
+      const response = await fetchResponseWithTimeout(
+        doFetch,
+        url,
+        { ...init, redirect: 'manual' },
+        { timeoutMs, maxResponseBytes: MAX_AI_RESPONSE_BYTES },
+      );
       if (response.status >= 300 && response.status < 400) {
         const redirectErr = new Error('AI endpoint redirect responses are rejected for security reasons.');
         redirectErr.name = 'RedirectBlockedError';
@@ -601,12 +608,12 @@ export async function fetchWithRetryPolicy(
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     } catch (err) {
       lastError = err;
-      const isNonRetryable = err instanceof Error && (err.name === 'AbortError' || err.name === 'RedirectBlockedError');
+      const isNonRetryable =
+        err instanceof Error &&
+        (err.name === 'AbortError' || err.name === 'RedirectBlockedError' || err instanceof ResponseBodyTooLargeError);
       if (isNonRetryable || attempt === policy.maxRetries) throw err;
       const delay = computeRetryDelayMs(attempt, policy);
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-    } finally {
-      clearTimeout(timer);
     }
   }
 
