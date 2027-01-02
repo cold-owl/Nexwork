@@ -178,11 +178,12 @@ test('public/_headers keeps the app CSP strict and confines dynamic execution to
   const content = fs.readFileSync(headersPath, 'utf8');
   const [appRules, sandboxRules = ''] = content.split('/academy-sandbox.html');
 
-  assert.match(appRules, /connect-src 'self'(?:;|\s|$)/);
-  assert.doesNotMatch(appRules, /connect-src[^;\n]*workers\.dev/i);
+  assert.match(appRules, /connect-src 'self' wss:\/\/draftwork-api\.saikiadhrishit\.workers\.dev(?:;|\s|$)/);
+  assert.doesNotMatch(appRules, /connect-src[^;\n]*https:\/\/[^;\n]*workers\.dev/i);
+  assert.doesNotMatch(appRules, /connect-src[^;\n]*wss:\/\/(?!draftwork-api\.saikiadhrishit\.workers\.dev)[^;\n]+/i);
   assert.match(appRules, /script-src 'self' 'wasm-unsafe-eval'(?:;|\s|$)/);
   assert.doesNotMatch(appRules, /script-src[^;\n]*'unsafe-eval'(?:\s|;)/);
-  assert.match(appRules, /worker-src 'self'(?:;|\s|$)/);
+  assert.match(appRules, /worker-src 'self' blob:(?:;|\s|$)/);
   assert.match(appRules, /frame-src 'self' https:\/\/www\.youtube-nocookie\.com(?:;|\s|$)/);
   assert.match(appRules, /object-src 'none'(?:;|\s|$)/);
   assert.match(appRules, /frame-ancestors 'none'(?:;|\s|$)/);
