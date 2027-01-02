@@ -245,6 +245,19 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
           CIVIC_PORTICO_GEOMETRY.pierBaseFootprintM,
           CIVIC_PORTICO_GEOMETRY.pierBaseHeightM,
         );
+        const trimBottom = CIVIC_PORTICO_GEOMETRY.pierTrimCenterY - CIVIC_PORTICO_GEOMETRY.pierTrimHeightM * 0.5;
+        const trimTop = CIVIC_PORTICO_GEOMETRY.pierTrimCenterY + CIVIC_PORTICO_GEOMETRY.pierTrimHeightM * 0.5;
+        const trim = physicsWorld.colliders.find(
+          (collider) => collider.id === `${spec.districtId}:portico-pier-trim:${sideLabel}`,
+        );
+        assert.ok(trim, `${spec.districtId} missing ${sideLabel} portico trim collider`);
+        assert.ok(Math.abs(trim.minX - (civicPlazaLocalToWorldAABB(spec, {
+          id: 'trim-expected', category: 'pillar', role: 'solid', plazaX, plazaZ,
+          w: CIVIC_PORTICO_GEOMETRY.pierTrimFootprintM, d: CIVIC_PORTICO_GEOMETRY.pierTrimFootprintM,
+          minY: trimBottom, maxY: trimTop,
+        }).minX)) < 1e-6);
+        assert.ok(Math.abs(trim.minY - trimBottom) < 1e-6);
+        assert.ok(Math.abs(trim.maxY - trimTop) < 1e-6);
       }
     }
   });
