@@ -439,6 +439,29 @@ test('Worker enforces CSRF Origin checks, GitHub webhook HMAC + dedupe, and zero
       db.prepare('SELECT COUNT(*) AS cnt FROM github_webhook_deliveries WHERE delivery_id = ?').get('deliv-qa-1') as { cnt: number }
     ).cnt;
     assert.equal(hookCount, 1);
+    // Simultaneous duplicate deliveries must have one winner, not a UNIQUE-constraint 500.
+    const concurrentDelivery = async () => worker.fetch(
+      new Request('https://api.preview.example/api/webhooks/github', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-github-event': 'issues',
+          'x-github-delivery': 'deliv-qa-concurrent',
+          'x-hub-signature-256': goodSig,
+        },
+        body: webhookBody,
+      }),
+      env,
+    );
+    const concurrentHooks = await Promise.all([concurrentDelivery(), concurrentDelivery()]);
+    assert.deepEqual(concurrentHooks.map((response) => response.status), [200, 200]);
+    const concurrentBodies = await Promise.all(concurrentHooks.map((response) => response.json())) as Array<{
+      accepted?: boolean;
+      deduplicated?: boolean;
+    }>;
+    assert.equal(concurrentBodies.filter((body) => body.accepted === true).length, 1);
+    assert.equal(concurrentBodies.filter((body) => body.deduplicated === true).length, 1);
+
 
     // 3. Secret leak audit across public & admin status/health endpoints
     const inspectPaths = [
