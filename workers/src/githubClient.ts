@@ -249,17 +249,99 @@ function parseRetryAfterSeconds(headers: Headers): number | undefined {
   return undefined;
 }
 
+export const MAX_GITHUB_RESPONSE_BYTES = 5 * 1024 * 1024;
+
+class GithubResponseTooLargeError extends Error {
+  constructor() {
+    super('GitHub response exceeded the configured size limit.');
+    this.name = 'GithubResponseTooLargeError';
+  }
+}
+
+/**
+ * Fetch and fully buffer a bounded response before clearing the deadline.
+ * A timeout around fetch() alone only covers response headers, not JSON/text
+ * consumption; a slow body could otherwise hang after the timer was cleared.
+ */
 async function fetchWithTimeout(
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit,
   timeoutMs: number,
+  maxResponseBytes = MAX_GITHUB_RESPONSE_BYTES,
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let onAbort: (() => void) | null = null;
+
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    const declaredLength = response.headers.get('content-length');
+    if (declaredLength !== null) {
+      const length = Number(declaredLength);
+      if (!Number.isSafeInteger(length) || length < 0) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error('GitHub returned an invalid Content-Length header.');
+      }
+      if (length > maxResponseBytes) {
+        await response.body?.cancel().catch(() => {});
+        throw new GithubResponseTooLargeError();
+      }
+    }
+
+    if (!response.body) {
+      return new Response(null, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers,
+      });
+    }
+
+    reader = response.body.getReader();
+    let rejectAbort!: (reason: Error) => void;
+    const aborted = new Promise<never>((_, reject) => {
+      rejectAbort = reject;
+    });
+    onAbort = () => rejectAbort(new DOMException('GitHub response body timed out.', 'AbortError'));
+    if (controller.signal.aborted) onAbort();
+    else controller.signal.addEventListener('abort', onAbort, { once: true });
+
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    while (true) {
+      const part = await Promise.race([reader.read(), aborted]);
+      if (part.done) break;
+      if (!part.value) continue;
+      totalBytes += part.value.byteLength;
+      if (totalBytes > maxResponseBytes) throw new GithubResponseTooLargeError();
+      chunks.push(part.value);
+    }
+
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new Response(totalBytes > 0 ? bytes : null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  } catch (error) {
+    await reader?.cancel().catch(() => {});
+    if (controller.signal.aborted && !(error instanceof Error && error.name === 'AbortError')) {
+      throw new DOMException('GitHub request timed out.', 'AbortError');
+    }
+    throw error;
   } finally {
+    if (onAbort) controller.signal.removeEventListener('abort', onAbort);
+    try {
+      reader?.releaseLock();
+    } catch {
+      // A failed or cancelled body stream may already have released its reader.
+    }
     clearTimeout(timer);
   }
 }
@@ -307,12 +389,15 @@ export async function exchangeGithubOAuthCode(
     );
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isTooLarge = err instanceof Error && err.name === 'GithubResponseTooLargeError';
     return {
       ok: false,
       code: isAbort ? 'timeout' : 'token_exchange_failed',
       error: isAbort
         ? 'Timed out waiting for GitHub token exchange.'
-        : 'Unable to reach GitHub token endpoint.',
+        : isTooLarge
+          ? 'GitHub returned an oversized token response.'
+          : 'Unable to reach GitHub token endpoint.',
       status: isAbort ? 504 : 502,
     };
   }
@@ -411,12 +496,15 @@ export async function fetchGithubAuthenticatedUser(
     );
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isTooLarge = err instanceof Error && err.name === 'GithubResponseTooLargeError';
     return {
       ok: false,
-      code: isAbort ? 'timeout' : 'network_error',
+      code: isAbort ? 'timeout' : 'api_error',
       error: isAbort
         ? 'Timed out waiting for GitHub profile API.'
-        : 'Unable to reach GitHub profile API.',
+        : isTooLarge
+          ? 'GitHub returned an oversized profile response.'
+          : 'Unable to reach GitHub profile API.',
       status: isAbort ? 504 : 502,
     };
   }
@@ -705,10 +793,15 @@ export async function githubRestRequest<T = unknown>(
     response = await fetchWithTimeout(fetchImpl, parsed.toString(), { method, headers, body }, timeoutMs);
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isTooLarge = err instanceof Error && err.name === 'GithubResponseTooLargeError';
     return {
       ok: false,
-      code: isAbort ? 'timeout' : 'network_error',
-      error: isAbort ? 'Timed out waiting for GitHub API.' : 'Unable to reach GitHub API.',
+      code: isAbort ? 'timeout' : 'api_error',
+      error: isAbort
+        ? 'Timed out waiting for GitHub API.'
+        : isTooLarge
+          ? 'GitHub returned an oversized response.'
+          : 'Unable to reach GitHub API.',
       status: isAbort ? 504 : 502,
       rateLimitRemaining: null,
     };
