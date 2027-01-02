@@ -17,8 +17,10 @@ import {
   type AABBCollider,
 } from './nocturnePhysics.ts';
 import { computeSafeThirdPersonDistance } from './thirdPersonCamera.ts';
+import { getMasterplanLayout } from './worldCollisionRegistry.ts';
 import {
   CIVIC_PORTICO_GEOMETRY,
+  CIVIC_STREETLIGHT_GEOMETRY,
   CIVIC_PLAZA_LAYOUT,
   getCivicPlazaWaterSurfaceY,
   COMMUNITY_THEATRE_GEOMETRY,
@@ -162,6 +164,37 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
       );
     }
 
+  });
+
+  it('matches boulevard streetlight plinth and pole collision volumes to visible geometry', () => {
+    const { physicsWorld } = buildMasterPhysicsWorld();
+    const layout = getMasterplanLayout();
+    const cylinders = physicsWorld.cylinders ?? [];
+    assert.ok(layout.streetLights.length > 0, 'expected registered boulevard streetlights');
+
+    for (const light of layout.streetLights) {
+      const plinth = cylinders.find((c) => c.id === `${light.id}:plinth`);
+      const pole = cylinders.find((c) => c.id === light.id);
+      assert.ok(plinth, `${light.id} missing ground plinth collider`);
+      assert.ok(pole, `${light.id} missing pole-shaft collider`);
+      assert.equal(plinth.x, light.x);
+      assert.equal(plinth.z, light.z);
+      assert.equal(plinth.radius, CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM);
+      assert.equal(plinth.minY, 0);
+      assert.equal(plinth.maxY, CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM);
+      assert.equal(pole.x, light.x);
+      assert.equal(pole.z, light.z);
+      assert.equal(pole.radius, CIVIC_STREETLIGHT_GEOMETRY.poleBottomRadiusM);
+      assert.equal(
+        pole.minY,
+        CIVIC_STREETLIGHT_GEOMETRY.poleCenterY - CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
+      );
+      assert.equal(
+        pole.maxY,
+        CIVIC_STREETLIGHT_GEOMETRY.poleCenterY + CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
+      );
+      assert.ok(pole.radius < plinth.radius, 'shaft collider must not inherit the plinth width');
+    }
   });
 
   it('keeps all nine rendered portico piers aligned with their physical collision footprints', () => {
