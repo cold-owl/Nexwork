@@ -9,7 +9,7 @@ test.describe('Adaptive Draftwork World across desktop, tablet, and mobile', () 
     const loadedWorldChunks: string[] = [];
     page.on('request', (req) => {
       const url = req.url();
-      if (/SpatialWorldCanvas|(?:^|\/)IllustratedArtifactViewport(?:\.|[?]|$)|illustratedArtifacts3d|\/three(?:\.|\/|$)/i.test(url)) {
+      if (/SpatialWorldCanvas|(?:^|\/)IllustratedArtifactViewport(?:\.|[?]|$)|illustratedArtifacts3d|(?:^|\/)three(?:[-./]|$)/i.test(url)) {
         loadedWorldChunks.push(url);
       }
     });
