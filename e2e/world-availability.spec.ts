@@ -188,7 +188,24 @@ test.describe('Adaptive Draftwork World across desktop, tablet, and mobile', () 
       await expect(page.getByTestId('draftwork-world-fallback')).toBeVisible();
     }
 
+    // The first real user gesture must unlock the Web Audio context. This
+    // catches the silent-World regression that canvas/render health alone misses.
     await page.getByTestId('location-switcher-button').click();
+    await expect.poll(() => page.evaluate(() => {
+      const debug = (window as unknown as {
+        __draftworkWorldDebug?: () => { audio?: { contextState?: string; enabled?: boolean; initialized?: boolean } };
+      }).__draftworkWorldDebug?.();
+      return debug?.audio?.contextState ?? 'unavailable';
+    })).toBe('running');
+    const audioDebug = await page.evaluate(() => {
+      const debug = (window as unknown as {
+        __draftworkWorldDebug?: () => { audio?: { enabled?: boolean; initialized?: boolean; targetMasterGain?: number } };
+      }).__draftworkWorldDebug?.();
+      return debug?.audio ?? null;
+    });
+    expect(audioDebug?.enabled, 'World audio must be enabled after the first gesture').toBe(true);
+    expect(audioDebug?.initialized, 'World audio graph must initialize successfully').toBe(true);
+    expect(audioDebug?.targetMasterGain ?? 0, 'World audio master gain must be above zero').toBeGreaterThan(0);
     await expect(page.getByTestId('location-switcher-drawer')).toBeVisible();
     await page.getByTestId('location-switcher-drawer').locator('[data-district-id="project-district"]').click();
     await page.waitForURL(/\/discover/, { timeout: 10_000 });
