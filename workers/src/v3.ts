@@ -2444,9 +2444,15 @@ export async function handleV3WorkerRoute(
                   (SELECT COUNT(*) FROM project_members pm WHERE pm.project_id = p.id AND pm.membership_status = 'active') AS contributors_count
            FROM organization_projects op
            INNER JOIN projects p ON p.id = op.project_id
-           WHERE op.organization_id = ?`
+           WHERE op.organization_id = ?
+             AND p.is_draft = 0
+             AND p.archived_at IS NULL
+             AND (p.visibility = 'public' OR ? = 1)`
         )
-          .bind(org.id)
+          .bind(
+            org.id,
+            Boolean(viewerRole || (viewer && isAdminOrMod(viewer))) ? 1 : 0,
+          )
           .all<{
             slug: string;
             name: string;
