@@ -28,9 +28,9 @@ function read(relPath: string): string {
 test('Commons fountain ripples reuse canonical pool meshes without coplanar duplicates', () => {
   const source = read('src/components/world/nocturneMasterplanBuilder.ts');
   assert.match(source, /const rippleSouth = ripple;/);
-  assert.match(source, /const rippleNorth = secondaryRipples\\[0\\] \\?\\? null;/);
-  assert.doesNotMatch(source, /const rippleGeo = trackGeo\\(geos, new THREE\\.RingGeometry\\(0\\.9, 1\\.15, 24\\)\\)/);
-  assert.match(source, /if \\(d\\.id !== 'commons'\\) \\{/);
+  assert.ok(source.includes('const rippleNorth = secondaryRipples[0] ?? null;'));
+  assert.equal(source.includes('const rippleGeo = trackGeo(geos, new THREE.RingGeometry(0.9, 1.15, 24))'), false);
+  assert.ok(source.includes("if (d.id !== 'commons') {"));
 });
 
 test('numeric spatial-grid keys detect solid collisions accurately across negative and positive quadrants', () => {
