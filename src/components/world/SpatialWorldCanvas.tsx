@@ -4259,7 +4259,7 @@ function SpatialWorldCanvas() {
         const transitContext = fixedStep.steps > 0 ? buildPrtPodStepContext(undefined, false) : undefined;
         for (let sub = 0; sub < fixedStep.steps; sub++) {
           stepDoors(physicsWorld.doors, playerState.x, playerState.y, playerState.z, fixedStep.fixedDt);
-          stepElevators(physicsWorld.elevators, fixedStep.fixedDt);
+          stepElevators(physicsWorld.elevators, fixedStep.fixedDt, physicsWorld.doors);
           stepPrtPods(prtPods, fixedStep.fixedDt, transitContext);
         }
         // Do not carry queued movement abilities into an aerial/transition camera mode.
