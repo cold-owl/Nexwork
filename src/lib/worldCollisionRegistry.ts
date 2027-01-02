@@ -33,6 +33,7 @@ import {
   CIVIC_PLAZA_LAYOUT,
   civicPlazaLocalToWorld,
   civicPlazaLocalToWorldAABB,
+  getBridgeSidewalkTopY,
   getCivicPlazaRoadSetback,
 } from './worldGeometryManifest.ts';
 import {
@@ -72,6 +73,8 @@ export interface StreetLightPlacementSpec {
   x: number;
   z: number;
   yaw: number;
+  /** Ground elevation of the plinth; raised bridge fixtures sit on the sidewalk. */
+  baseY: number;
   source: 'radial-boulevard' | 'inter-boulevard';
 }
 
@@ -1059,6 +1062,7 @@ export function generateMasterplanLayout(seed: number = WORLD_MASTERPLAN_SEED): 
     x: number;
     z: number;
     yaw: number;
+    baseY?: number;
     source: StreetLightPlacementSpec['source'];
   }> = [];
 
@@ -1106,10 +1110,15 @@ export function generateMasterplanLayout(seed: number = WORLD_MASTERPLAN_SEED): 
       const px = tr.sx + (tr.ex - tr.sx) * t;
       const pz = tr.sz + (tr.ez - tr.sz) * t;
       for (const side of [-1, 1]) {
+        const roadEdgeOffset = tr.seg.widthM * 0.5 +
+          (tr.seg.kind === 'bridge'
+            ? BRIDGE_DECK_STANDARD.streetlightOffsetFromRoadEdgeM
+            : 3.6);
         rawStreetLights.push({
-          x: px + nx * side * (tr.seg.widthM * 0.5 + 3.6),
-          z: pz + nz * side * (tr.seg.widthM * 0.5 + 3.6),
+          x: px + nx * side * roadEdgeOffset,
+          z: pz + nz * side * roadEdgeOffset,
           yaw: tr.angle + (side > 0 ? Math.PI : 0),
+          baseY: tr.seg.kind === 'bridge' ? getBridgeSidewalkTopY() : 0,
           source: 'inter-boulevard',
         });
         if (tr.seg.kind !== 'bridge') {
@@ -1158,6 +1167,7 @@ export function generateMasterplanLayout(seed: number = WORLD_MASTERPLAN_SEED): 
       x: Number(sl.x.toFixed(3)),
       z: Number(sl.z.toFixed(3)),
       yaw: sl.yaw,
+      baseY: sl.baseY ?? 0,
       source: sl.source,
     });
   }
@@ -1512,8 +1522,8 @@ export function appendMasterplanPhysics(
       x: sl.x,
       z: sl.z,
       radius: CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM,
-      minY: 0,
-      maxY: CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM,
+      minY: sl.baseY,
+      maxY: sl.baseY + CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM,
       surface: 'metal-walkway',
     });
     pushCylinder(world, {
@@ -1523,8 +1533,8 @@ export function appendMasterplanPhysics(
       x: sl.x,
       z: sl.z,
       radius: CIVIC_STREETLIGHT_GEOMETRY.poleBottomRadiusM,
-      minY: CIVIC_STREETLIGHT_GEOMETRY.poleCenterY - CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
-      maxY: CIVIC_STREETLIGHT_GEOMETRY.poleCenterY + CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
+      minY: sl.baseY + CIVIC_STREETLIGHT_GEOMETRY.poleCenterY - CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
+      maxY: sl.baseY + CIVIC_STREETLIGHT_GEOMETRY.poleCenterY + CIVIC_STREETLIGHT_GEOMETRY.poleHeightM * 0.5,
       surface: 'metal-walkway',
     });
   }
@@ -2305,7 +2315,7 @@ export function validateWorldPlacement(
         severity: 'error',
         assetId: sl.id,
         x: sl.x,
-        y: 0,
+        y: sl.baseY,
         z: sl.z,
         detail: `Streetlight pole overlaps ${reason}`,
       });
@@ -2441,7 +2451,7 @@ export function validateWorldPlacement(
         severity: 'error',
         assetId: sl.id,
         x: sl.x,
-        y: 0,
+        y: sl.baseY,
         z: sl.z,
         detail: 'Streetlight pole missing from PhysicsWorld cylinders',
       });
