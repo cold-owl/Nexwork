@@ -21,6 +21,7 @@ import { getBuildingExteriorExitSpawnWorld, getPlazaSpawnWorld, locatePlayerInWo
 import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneArtDirection.ts';
 import { buildDistrictChoreographyPath } from './nocturneChoreography.ts';
 import { getMasterplanCenterWorld, getMasterplanDistrictById } from './nocturneMasterplan.ts';
+import { getTrimmedRoadSegments } from './worldCollisionRegistry.ts';
 
 function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
@@ -657,36 +658,75 @@ test('room front walls retain side panels and upper headers around room and publ
   }
 });
 
-test('bridge ramp visual top surface aligns exactly with ground (0m) and physics deckTopY (6.9m)', () => {
+test('elevated district bridge visuals, deck support, sidewalks and ramps share one exact footprint', () => {
   const { physicsWorld } = buildMasterPhysicsWorld();
-  const bridgeDecks = (physicsWorld.orientedDecks ?? []).filter((d) => d.id.endsWith(':deck'));
-  assert.ok(bridgeDecks.length > 0, 'Expected at least one elevated road bridge deck');
+  const bridges = getTrimmedRoadSegments().filter((tr) => tr.seg.kind === 'bridge');
+  assert.ok(bridges.length > 0, 'Expected elevated inter-district road bridges');
 
-  for (const deck of bridgeDecks) {
-    assert.equal(deck.startY, BRIDGE_DECK_STANDARD.deckTopY);
-    assert.equal(deck.endY, BRIDGE_DECK_STANDARD.deckTopY);
+  const source = readProjectFile('src/components/world/nocturneMasterplanBuilder.ts');
+  assert.match(source, /for \(const tr of getTrimmedRoadSegments\(roadSegments\)\)/);
+  assert.match(
+    source,
+    /seg\.widthM \+ BRIDGE_DECK_STANDARD\.sidewalkOuterExtensionM \* 2/,
+    'Rendered approach ramps must span both full bridge sidewalks',
+  );
+
+  const byId = new Map((physicsWorld.orientedDecks ?? []).map((deck) => [deck.id, deck]));
+  for (const tr of bridges) {
+    const { seg, length, angle } = tr;
+    const mx = (tr.sx + tr.ex) * 0.5;
+    const mz = (tr.sz + tr.ez) * 0.5;
+    const deck = byId.get(`${seg.id}:deck`);
+    assert.ok(deck, `Missing bridge deck support for ${seg.id}`);
+    assert.equal(deck!.centerX, mx);
+    assert.equal(deck!.centerZ, mz);
+    assert.equal(deck!.rotY, angle);
+    assert.equal(deck!.halfWidthM, seg.widthM * 0.5);
+    assert.equal(deck!.halfLengthM, length * 0.5);
+    assert.equal(deck!.startY, BRIDGE_DECK_STANDARD.deckTopY);
+    assert.equal(deck!.endY, BRIDGE_DECK_STANDARD.deckTopY);
+
+    const sidewalkTopY =
+      BRIDGE_DECK_STANDARD.deckGroupY +
+      BRIDGE_DECK_STANDARD.sidewalkCenterY +
+      BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5;
+    for (const side of [-1, 1] as const) {
+      const sideId = `${seg.id}:sidewalk:${side < 0 ? 'l' : 'r'}`;
+      const sidewalk = byId.get(sideId);
+      assert.ok(sidewalk, `Missing raised sidewalk support ${sideId}`);
+      const offset = side * (seg.widthM * 0.5 + BRIDGE_DECK_STANDARD.sidewalkCenterOffsetM);
+      assert.ok(Math.abs(sidewalk!.centerX - (mx + offset * Math.cos(angle))) < 1e-7);
+      assert.ok(Math.abs(sidewalk!.centerZ - (mz - offset * Math.sin(angle))) < 1e-7);
+      assert.equal(sidewalk!.halfWidthM, BRIDGE_DECK_STANDARD.sidewalkWidthM * 0.5);
+      assert.equal(sidewalk!.halfLengthM, length * 0.5);
+      assert.equal(sidewalk!.startY, sidewalkTopY);
+      assert.equal(sidewalk!.endY, sidewalkTopY);
+    }
+
+    for (const endDir of [-1, 1] as const) {
+      const ramp = computeBridgeRampTransform(length, endDir);
+      const rampId = `${seg.id}:ramp:${endDir < 0 ? 'n' : 'p'}`;
+      const support = byId.get(rampId);
+      assert.ok(support, `Missing ramp support ${rampId}`);
+      assert.ok(Math.abs(support!.centerX - (mx + Math.sin(angle) * ramp.localZ)) < 1e-7);
+      assert.ok(Math.abs(support!.centerZ - (mz + Math.cos(angle) * ramp.localZ)) < 1e-7);
+      assert.equal(support!.halfWidthM, (seg.widthM + BRIDGE_DECK_STANDARD.sidewalkOuterExtensionM * 2) * 0.5);
+      assert.equal(support!.halfLengthM, BRIDGE_DECK_STANDARD.rampLengthM * 0.5);
+      assert.equal(support!.startY, endDir < 0 ? 0 : BRIDGE_DECK_STANDARD.deckTopY);
+      assert.equal(support!.endY, endDir < 0 ? BRIDGE_DECK_STANDARD.deckTopY : 0);
+      assert.ok(
+        Math.abs(ramp.topStartWorldY - 0) < 1e-9 &&
+          Math.abs(ramp.topEndWorldY - BRIDGE_DECK_STANDARD.deckTopY) < 1e-9,
+        `Ramp ${rampId} must connect ground to the bridge deck`,
+      );
+    }
   }
 
-  for (const endDir of [-1, 1] as const) {
-    const t = computeBridgeRampTransform(140, endDir);
-    assert.ok(
-      Math.abs(t.topStartWorldY - 0) < 1e-9,
-      `Ramp ground end (${endDir}) should touch Y=0.00m, got ${t.topStartWorldY}`,
-    );
-    assert.ok(
-      Math.abs(t.topEndWorldY - BRIDGE_DECK_STANDARD.deckTopY) < 1e-9,
-      `Ramp deck end (${endDir}) should touch Y=${BRIDGE_DECK_STANDARD.deckTopY}m, got ${t.topEndWorldY}`,
-    );
-    assert.equal(Math.sign(t.rotationX), endDir);
-  }
   const medianStripeBottom =
     BRIDGE_DECK_STANDARD.medianStripeLocalY +
     BRIDGE_DECK_STANDARD.deckGroupY -
     BRIDGE_DECK_STANDARD.medianStripeHeightM * 0.5;
-  assert.ok(
-    Math.abs(medianStripeBottom - BRIDGE_DECK_STANDARD.deckTopY) < 1e-9,
-    `Bridge median stripe underside must sit flush on deckTopY (${BRIDGE_DECK_STANDARD.deckTopY}), got ${medianStripeBottom}`,
-  );
+  assert.ok(Math.abs(medianStripeBottom - BRIDGE_DECK_STANDARD.deckTopY) < 1e-9);
 });
 
 test('physics world colliders remain unique with positive finite bounds across all 9 districts', () => {
