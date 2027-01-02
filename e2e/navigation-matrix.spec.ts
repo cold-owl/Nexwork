@@ -14,6 +14,13 @@ test.describe('Navigation & Portal Reconciliation Matrix', () => {
     ).toHaveCount(0);
   });
 
+  test('legacy /projects landing URL resolves to the canonical project discovery route', async ({ page }) => {
+    await page.goto('/projects');
+    await expect(page).toHaveURL(/\\/discover$/);
+    await expect(page.getByTestId('adaptive-workspace-host')).toHaveAttribute('data-workspace-hidden', 'false');
+    await expect(page.getByTestId('unified-top-bar')).toBeVisible();
+  });
+
   test('closing a workspace preserves exact room and query string while keeping reopen action', async ({
     page,
   }) => {
