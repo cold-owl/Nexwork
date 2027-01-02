@@ -14,6 +14,7 @@
  * - Outbound URL validation blocks non-http/https schemes; Codeforces sync hits only the fixed official API host.
  * - Returns honest 501 migration_pending strictly when underlying D1 tables are missing.
  */
+import { isSafeHttpUrl } from '../../src/lib/validation.ts';
 import {
   EMPLOYMENT_TYPE_LABELS,
   HIRING_STAGE_LABELS,
@@ -62,15 +63,10 @@ function sanitizeHttpUrl(raw: unknown): { ok: true; value: string | null } | { o
   if (typeof raw !== 'string') return { ok: false, error: 'URL must be a string.' };
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, value: null };
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-      return { ok: false, error: 'Only http:// and https:// URLs are allowed.' };
-    }
-    return { ok: true, value: u.toString() };
-  } catch {
-    return { ok: false, error: 'Invalid URL format.' };
+  if (!isSafeHttpUrl(trimmed)) {
+    return { ok: false, error: 'Only safe http:// or https:// URLs without embedded credentials are allowed.' };
   }
+  return { ok: true, value: new URL(trimmed).toString() };
 }
 
 function sanitizeStringArray(raw: unknown, maxItems: number, maxLen: number): string[] {
