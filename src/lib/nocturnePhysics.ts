@@ -410,6 +410,9 @@ export interface DoorState {
   manualOpen: boolean;
   /** Current active collider box covering the closed doorway */
   collider: AABBCollider;
+  /** Present only for a shaft landing gate controlled by an elevator. */
+  elevatorId?: string;
+  elevatorFloorIndex?: number;
 }
 
 export interface ElevatorFloorStop {
@@ -1683,6 +1686,8 @@ export function stepDoors(doors: DoorState[], playerX: number, playerY: number, 
   const py = Number.isFinite(playerY) ? playerY : 0;
   const pz = Number.isFinite(playerZ) ? playerZ : 0;
   for (const d of doors) {
+    // Lift landing gates are synchronized to their cabin, never proximity.
+    if (d.elevatorId) continue;
     const distXZ = Math.hypot(px - d.centerX, pz - d.centerZ);
     const dy = Math.abs(py - d.centerY);
     const shouldOpen = d.manualOpen || (distXZ <= d.autoOpenRadiusM && dy < 3.5);
@@ -1711,10 +1716,22 @@ export function callElevatorToFloor(elevator: ElevatorState, floorIndex: number)
 }
 
 /** Advance all elevators physically (close doors → travel → arrive → open doors) */
-export function stepElevators(elevators: ElevatorState[], dtRaw: number): void {
+export function stepElevators(elevators: ElevatorState[], dtRaw: number, doors: DoorState[] = []): void {
   const dt = Number.isFinite(dtRaw) && dtRaw > 0 ? dtRaw : 0;
   if (dt <= 0) return;
   for (const el of elevators) {
+    const syncLandingDoors = () => {
+      for (const door of doors) {
+        if (door.elevatorId !== el.id) continue;
+        const stop = el.floors.find((floor) => floor.index === door.elevatorFloorIndex);
+        const docked = Boolean(
+          stop &&
+          el.currentFloorIndex === stop.index &&
+          Math.abs(el.currentY - stop.elevationY) <= 0.04
+        );
+        door.openProgress = docked ? Math.max(0, Math.min(1, el.doorProgress)) : 0;
+      }
+    };
     const targetStop = el.floors[el.targetFloorIndex] ?? el.floors[0];
     const targetY = targetStop.elevationY;
     const dy = targetY - el.currentY;
@@ -1724,6 +1741,7 @@ export function stepElevators(elevators: ElevatorState[], dtRaw: number): void {
       if (el.doorProgress > 0.02) {
         el.doorProgress = Math.max(0, el.doorProgress - DOOR_OPEN_SPEED * dt);
         el.moving = true;
+        syncLandingDoors();
         continue;
       }
       el.doorProgress = 0;
@@ -1760,6 +1778,7 @@ export function stepElevators(elevators: ElevatorState[], dtRaw: number): void {
         el.dwellTimerSec = Math.max(0, el.dwellTimerSec - dt);
       }
     }
+    syncLandingDoors();
   }
 }
 
@@ -2144,7 +2163,7 @@ export function stepPlayerPhysics(
   const safePitch = Number.isFinite(state.pitch) ? state.pitch : 0;
 
   stepDoors(world.doors, state.x, state.y, state.z, dt);
-  stepElevators(world.elevators, dt);
+  stepElevators(world.elevators, dt, world.doors);
 
   let ridingElevatorId = state.ridingElevatorId;
   let dashRemainingSec = Number.isFinite(state.dashRemainingSec) ? Math.max(0, state.dashRemainingSec) : 0;
