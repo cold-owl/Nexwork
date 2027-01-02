@@ -154,10 +154,13 @@ test('Pages proxy rejects oversized streaming API bodies before calling the upst
   );
 
   assert.equal(response.status, 413);
-  assert.deepEqual(await response.json(), {
-    error: 'Request payload is too large.',
-    code: 'PAYLOAD_TOO_LARGE',
-  });
+  const body = await response.json() as Record<string, unknown>;
+  assert.equal(body.error, 'Request payload is too large.');
+  assert.equal(body.code, 'PAYLOAD_TOO_LARGE');
+  assert.equal(body.layer, 'pages_proxy');
+  assert.ok(typeof body.remediation === 'string' && body.remediation.length > 0);
+  assert.ok(typeof body.requestId === 'string' && body.requestId.length >= 8);
+  assert.equal(response.headers.get('x-request-id'), body.requestId);
   assert.equal(upstreamCalled, false);
 });
 
@@ -774,6 +777,453 @@ test('End-to-end same-origin proxy + Worker cookie auth lifecycle, CSRF, expiry,
     assert.equal(expiredPrivate.status, 401);
     assert.match(extractSessionCookie(expiredPrivate.headers) ?? '', /Max-Age=0/i);
   } finally {
+    db.close();
+  }
+});
+
+test('Phase 1 security diagnostics: trailing-slash APP_PUBLIC_URL, distinct boundary codes/layers, requestId, zero secret leakage, and /api/health readiness', async () => {
+  const db = new FullSqliteD1();
+  const baseEnv = makeDualEnv(db);
+  const env: Env = {
+    ...baseEnv,
+    ENVIRONMENT: 'production',
+    APP_PUBLIC_URL: 'https://draftwork-ewr.pages.dev/', // trailing slash must normalize cleanly
+    ALLOWED_ORIGINS: '', // rely solely on canonical APP_PUBLIC_URL
+  };
+  const proxyFetch: typeof fetch = async (input, init) => {
+    const req = new Request(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, init);
+    return worker.fetch(req, env);
+  };
+
+  try {
+    // 1. Trailing-slash APP_PUBLIC_URL works for both canonical and signed preview origins
+    const previewOrigin = 'https://preview-slash.draftwork-ewr.pages.dev';
+    const previewRes = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/academy/profile`, {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            'x-requested-with': 'Draftwork',
+            'x-request-id': 'req-phase1-preview-01',
+            origin: previewOrigin,
+          },
+          body: JSON.stringify({ experienceLevel: 'beginner' }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(previewRes.status, 401, 'Signed preview origin must pass CSRF/origin check even with trailing slash APP_PUBLIC_URL');
+    assert.equal(previewRes.headers.get('x-request-id'), 'req-phase1-preview-01');
+    const authJson = await previewRes.json() as Record<string, unknown>;
+    assert.equal(authJson.code, 'AUTH_REQUIRED');
+    assert.equal(authJson.layer, 'worker_auth');
+    assert.equal(authJson.requestId, 'req-phase1-preview-01');
+
+    // 2. Pages proxy cross-origin rejection identifies layer=pages_proxy and includes requestId
+    const pagesCrossOrigin = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/academy/plan/generate', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            origin: 'https://evil.example',
+            'x-request-id': 'req-phase1-pages-403',
+          },
+          body: JSON.stringify({ focus: 'test' }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(pagesCrossOrigin.status, 403);
+    assert.equal(pagesCrossOrigin.headers.get('x-request-id'), 'req-phase1-pages-403');
+    const pagesJson = await pagesCrossOrigin.json() as Record<string, unknown>;
+    assert.equal(pagesJson.code, 'CROSS_ORIGIN_REQUEST_BLOCKED');
+    assert.equal(pagesJson.layer, 'pages_proxy');
+    assert.equal(pagesJson.requestId, 'req-phase1-pages-403');
+    assert.ok(typeof pagesJson.remediation === 'string' && pagesJson.remediation.length > 0);
+
+    // 3. Worker direct cross-origin rejection identifies layer=worker_csrf and distinct code
+    const workerCrossOrigin = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/academy/plan/generate', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://evil.example',
+          'x-request-id': 'req-phase1-worker-403',
+        },
+        body: JSON.stringify({ focus: 'test' }),
+      }),
+      env,
+    );
+    assert.equal(workerCrossOrigin.status, 403);
+    const workerJson = await workerCrossOrigin.json() as Record<string, unknown>;
+    assert.equal(workerJson.error, 'Cross-origin request blocked.');
+    assert.equal(workerJson.code, 'WORKER_ORIGIN_NOT_ALLOWED');
+    assert.equal(workerJson.layer, 'worker_csrf');
+    assert.equal(workerJson.requestId, 'req-phase1-worker-403');
+
+    // 4. Worker missing origin config emits WORKER_ORIGIN_CONFIG_MISSING (distinct from malicious origin)
+    const missingCfgWorker = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/academy/plan/generate', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: 'https://draftwork-ewr.pages.dev',
+        },
+        body: JSON.stringify({ focus: 'test' }),
+      }),
+      { ...env, APP_PUBLIC_URL: '', ALLOWED_ORIGINS: '' },
+    );
+    assert.equal(missingCfgWorker.status, 403);
+    const missingCfgJson = await missingCfgWorker.json() as Record<string, unknown>;
+    assert.equal(missingCfgJson.code, 'WORKER_ORIGIN_CONFIG_MISSING');
+    assert.equal(missingCfgJson.layer, 'worker_csrf');
+    assert.ok(missingCfgJson.requestId);
+
+    // 5. Mismatched PROXY_IP_HMAC_SECRET fails closed with 503 + proxy_signature_invalid and NEVER leaks the secret
+    const mismatchedProxy = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/academy/profile`, {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            origin: previewOrigin,
+            'x-requested-with': 'Draftwork',
+          },
+          body: JSON.stringify({ experienceLevel: 'beginner' }),
+        }),
+        env: {
+          ...TEST_PROXY_ENV,
+          PROXY_IP_HMAC_SECRET: 'different-proxy-secret-at-least-32-bytes-long',
+        },
+      },
+      proxyFetch,
+    );
+    assert.equal(mismatchedProxy.status, 503);
+    const mismatchText = await mismatchedProxy.text();
+    assert.doesNotMatch(mismatchText, /different-proxy-secret/);
+    assert.doesNotMatch(mismatchText, /test-proxy-secret/);
+    const mismatchJson = JSON.parse(mismatchText) as Record<string, unknown>;
+    assert.equal(mismatchJson.code, 'PROXY_IP_VERIFICATION_UNAVAILABLE');
+    assert.equal(mismatchJson.diagnosticCode, 'proxy_signature_invalid');
+    assert.equal(mismatchJson.layer, 'worker_proxy_verification');
+    assert.ok(mismatchJson.requestId);
+
+    // 6. Read-only /api/health reports originConfig and academyAi readiness with zero secrets
+    const healthRes = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request('https://draftwork-ewr.pages.dev/api/health'),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(healthRes.status, 200);
+    const healthText = await healthRes.text();
+    assert.doesNotMatch(healthText, /test-proxy-secret/);
+    const healthJson = JSON.parse(healthText) as {
+      configReadiness: {
+        originConfig: {
+          ready: boolean;
+          appPublicUrlConfigured: boolean;
+          appPublicUrlValid: boolean;
+          appPublicUrlTrailingSlashNormalized: boolean;
+          effectiveAllowedOriginsCount: number;
+          proxyHmacSecretConfigured: boolean;
+        };
+        academyAi: { configured: boolean; diagnosticCode: string };
+      };
+    };
+    assert.equal(healthJson.configReadiness.originConfig.ready, true);
+    assert.equal(healthJson.configReadiness.originConfig.appPublicUrlConfigured, true);
+    assert.equal(healthJson.configReadiness.originConfig.appPublicUrlValid, true);
+    assert.equal(healthJson.configReadiness.originConfig.appPublicUrlTrailingSlashNormalized, true);
+    assert.equal(healthJson.configReadiness.originConfig.effectiveAllowedOriginsCount, 1);
+    assert.equal(healthJson.configReadiness.originConfig.proxyHmacSecretConfigured, true);
+    assert.equal(healthJson.configReadiness.academyAi.configured, false);
+    assert.equal(healthJson.configReadiness.academyAi.diagnosticCode, 'MISSING_PROVIDER');
+
+    // 7. /api/capabilities agrees with resolveAiProviderConfig (GEMINI_API_KEY alone without provider/model is NOT ready)
+    const capRes = await worker.fetch(
+      new Request('https://draftwork-api.saikiadhrishit.workers.dev/api/capabilities'),
+      { ...env, GEMINI_API_KEY: 'orphan-gemini-key-secret' },
+    );
+    assert.equal(capRes.status, 200);
+    const capText = await capRes.text();
+    assert.doesNotMatch(capText, /orphan-gemini-key-secret/);
+    const capJson = JSON.parse(capText) as { capabilities: { academyAi: { available: boolean; mode: string } } };
+    assert.equal(capJson.capabilities.academyAi.available, false);
+    assert.equal(capJson.capabilities.academyAi.mode, 'unconfigured');
+  } finally {
+    db.close();
+  }
+});
+
+test('End-to-end Academy curriculum generation persists schema v3 plan to D1 through signed Pages proxy', async () => {
+  const db = new FullSqliteD1();
+  const aiSecret = 'sk-test-academy-provider-secret-never-leak';
+  const env: Env = {
+    ...makeDualEnv(db),
+    ENVIRONMENT: 'production',
+    ACADEMY_AI_PROVIDER: 'gemini',
+    ACADEMY_AI_MODEL: 'gemini-test-model',
+    ACADEMY_AI_API_KEY: aiSecret,
+  };
+  const originalFetch = globalThis.fetch;
+  const makeCp = (k: string) => ({
+    title: `Verify ${k}`,
+    instructions: `Answer both questions to complete ${k}.`,
+    passingThresholdPct: 75,
+    maxAttemptsPerWindow: 3,
+    retryCooldownMinutes: 10,
+    questions: [
+      {
+        id: `${k}-q1`,
+        prompt: `Core principle for ${k}?`,
+        options: ['Accurate Python behavior', 'Random side effects', 'Undefined state', 'Ignored inputs'],
+        answerIndex: 0,
+        explanation: `Verified ${k} concept.`,
+      },
+      {
+        id: `${k}-q2`,
+        prompt: `Best verification practice for ${k}?`,
+        options: ['Guess silently', 'Check with explicit assertions', 'Skip boundary cases', 'Ignore errors'],
+        answerIndex: 1,
+        explanation: `Verified ${k} practice.`,
+      },
+    ],
+  });
+  const modelPlan = {
+    schemaVersion: 3,
+    title: 'Proxy-Verified Python Curriculum',
+    summary: 'A practical path from Python fundamentals to a tested command-line application.',
+    targetOutcome: 'Design, implement, test and package a small maintainable task manager.',
+    estimatedWeeks: 4,
+    tracks: [{
+      name: 'Python Application Engineering',
+      paradigm: 'Procedural to modular programming',
+      difficulty: 'beginner',
+      summary: 'Learn Python by incrementally building a real task manager.',
+      ecosystem: 'Python 3 and the standard library',
+      lessons: [
+        {
+          key: 'values-and-output',
+          title: 'Values and Program Output',
+          stage: 'foundation',
+          difficulty: 'beginner',
+          estimatedMinutes: 25,
+          prerequisiteKeys: [],
+          objectives: ['Represent task names as strings', 'Print readable task summaries'],
+          explanation: 'Python programs transform values into useful results. A string is a sequence of characters, and print writes a readable representation to standard output. Start with a small task title and trace how the value moves from assignment to output.',
+          codeLanguage: 'python',
+          codeTitle: 'A first task label',
+          code: 'task = "Read a chapter"\nprint(task)',
+          walkthrough: ['Assign a string to task.', 'Pass that value to print.', 'Observe the exact output.'],
+          concepts: ['strings', 'output'],
+          videoSearchQuery: 'Python strings and print beginner tutorial',
+          exercise: {
+            kind: 'mcq',
+            question: 'What does print(task) display when task contains the string "Read a chapter"?',
+            options: ['The variable name task', 'Read a chapter', 'The number of characters only', 'An empty line'],
+            answerIndex: 1,
+            explanation: 'print evaluates the variable and displays the string value stored in it.',
+            hints: ['Trace the assignment before the print call.'],
+          },
+          checkpoint: makeCp('values-and-output'),
+        },
+        {
+          key: 'collections',
+          title: 'Store Multiple Tasks',
+          stage: 'understanding',
+          difficulty: 'beginner',
+          estimatedMinutes: 30,
+          prerequisiteKeys: ['values-and-output'],
+          objectives: ['Store multiple tasks in a list', 'Access an item by its zero-based index'],
+          explanation: 'A list keeps an ordered sequence of values. Indexing starts at zero, so the first item is at index 0 and the second item is at index 1. Lists are useful when the application must preserve the order in which tasks were added.',
+          codeLanguage: 'python',
+          codeTitle: 'A small task list',
+          code: 'tasks = ["Read", "Build", "Review"]\nprint(tasks[1])',
+          walkthrough: ['Create the ordered list.', 'Select index 1.', 'Print the selected value.'],
+          concepts: ['lists', 'indexing'],
+          videoSearchQuery: 'Python lists and indexing tutorial',
+          exercise: {
+            kind: 'mcq',
+            question: 'Which value is selected by tasks[1] in ["Read", "Build", "Review"]?',
+            options: ['Read', 'Build', 'Review', 'The list length'],
+            answerIndex: 1,
+            explanation: 'List indexing is zero-based: index 0 is Read and index 1 is Build.',
+            hints: ['Count indexes starting at zero.'],
+          },
+          checkpoint: makeCp('collections'),
+        },
+        {
+          key: 'functions',
+          title: 'Extract Reusable Operations',
+          stage: 'guided_practice',
+          difficulty: 'beginner',
+          estimatedMinutes: 35,
+          prerequisiteKeys: ['collections'],
+          objectives: ['Define a function with def', 'Return a value for another part of the program'],
+          explanation: 'Functions give a name to a reusable operation. Parameters provide inputs and return sends a result back to the caller. A function that returns a value is easier to test and compose than one that only prints a message.',
+          codeLanguage: 'python',
+          codeTitle: 'A task label helper',
+          code: 'def format_task(name):\n    return f"[ ] {name}"',
+          walkthrough: ['Define format_task.', 'Accept the task name.', 'Return the formatted label.'],
+          concepts: ['functions', 'return-values'],
+          videoSearchQuery: 'Python functions parameters return tutorial',
+          exercise: {
+            kind: 'mcq',
+            question: 'What does return do inside a Python function?',
+            options: ['Always prints to the terminal', 'Sends a result back to the caller', 'Restarts the Python interpreter', 'Creates a new module'],
+            answerIndex: 1,
+            explanation: 'return ends the current function call and provides the specified value to the caller.',
+            hints: ['Think about the value assigned by result = format_task("Read").'],
+          },
+          checkpoint: makeCp('functions'),
+        },
+        {
+          key: 'testing',
+          title: 'Test the Task Logic',
+          stage: 'assessment',
+          difficulty: 'beginner',
+          estimatedMinutes: 40,
+          prerequisiteKeys: ['functions'],
+          objectives: ['Check a function against expected values', 'Include at least one boundary case'],
+          explanation: 'Tests turn assumptions into executable checks. A useful unit test gives the function a known input and compares its result with the exact expected output. Boundary cases such as empty strings reveal behavior that ordinary examples can miss.',
+          codeLanguage: 'python',
+          codeTitle: 'An exact assertion',
+          code: 'assert format_task("Read") == "[ ] Read"',
+          walkthrough: ['Call the helper with known input.', 'Compare actual and expected values.', 'Let the assertion fail when they differ.'],
+          concepts: ['unit-testing', 'assertions'],
+          videoSearchQuery: 'Python unit testing assert beginner',
+          exercise: {
+            kind: 'mcq',
+            question: 'What happens when a Python assert condition evaluates to False?',
+            options: ['The test is silently marked as passed', 'An AssertionError is raised', 'The function returns None automatically', 'The program repeats the assertion forever'],
+            answerIndex: 1,
+            explanation: 'A failed assert raises AssertionError, making the unexpected behavior visible.',
+            hints: ['Recall the exception raised by a failed assertion.'],
+          },
+          checkpoint: makeCp('testing'),
+        },
+      ],
+    }],
+  };
+
+  let aiCalls = 0;
+  globalThis.fetch = async (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes('generativelanguage.googleapis.com')) {
+      aiCalls += 1;
+      return new Response(
+        JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(modelPlan) }] } }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    throw new Error(`Unexpected external fetch: ${url}`);
+  };
+
+  const proxyFetch: typeof fetch = async (input, init) => {
+    const req = new Request(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url, init);
+    return worker.fetch(req, env);
+  };
+
+  try {
+    const previewOrigin = 'https://preview-e2e.draftwork-ewr.pages.dev';
+    const reg = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/auth/register`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-requested-with': 'Draftwork',
+            'x-draftwork-cookie-only': '1',
+            origin: previewOrigin,
+          },
+          body: JSON.stringify({
+            username: 'academy-e2e',
+            email: 'academy-e2e@example.com',
+            password: 'StrongPassword123!',
+            displayName: 'Academy E2E',
+            skills: ['Python'],
+          }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(reg.status, 201);
+    const cookie = extractSessionCookie(reg.headers)?.split(';')[0] ?? '';
+    assert.ok(cookie.startsWith('draftwork_session='));
+
+    const saveProfile = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/academy/profile`, {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            cookie,
+            'x-requested-with': 'Draftwork',
+            origin: previewOrigin,
+          },
+          body: JSON.stringify({
+            experienceLevel: 'beginner',
+            knownLanguages: [],
+            targetLanguages: ['python'],
+            goalId: 'python-zero',
+            customGoal: 'Build a CLI',
+            pace: 'steady',
+            dailyMinutes: 45,
+            explanationStyle: 'step_by_step',
+          }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(saveProfile.status, 200);
+
+    const genRes = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/academy/plan/generate`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            cookie,
+            'x-requested-with': 'Draftwork',
+            origin: previewOrigin,
+          },
+          body: JSON.stringify({ focus: 'Build a clean Python CLI' }),
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(genRes.status, 201, await genRes.clone().text());
+    assert.equal(aiCalls, 1);
+    const genText = await genRes.text();
+    assert.doesNotMatch(genText, new RegExp(aiSecret));
+    const genJson = JSON.parse(genText) as { plan: { id: string; title: string; schemaVersion: number } };
+    assert.equal(genJson.plan.schemaVersion, 3);
+    assert.equal(genJson.plan.title, 'Proxy-Verified Python Curriculum');
+
+    const getPlan = await proxyApiRequestWithEdgeIp(
+      {
+        request: new Request(`${previewOrigin}/api/academy/plan`, {
+          headers: { cookie },
+        }),
+        env: TEST_PROXY_ENV,
+      },
+      proxyFetch,
+    );
+    assert.equal(getPlan.status, 200);
+    const getPlanJson = await getPlan.json() as { plan: { id: string; title: string } | null };
+    assert.equal(getPlanJson.plan?.id, genJson.plan.id);
+    assert.equal(getPlanJson.plan?.title, 'Proxy-Verified Python Curriculum');
+  } finally {
+    globalThis.fetch = originalFetch;
     db.close();
   }
 });

@@ -331,6 +331,7 @@ export const API_ENDPOINT_REGISTRY: readonly ApiEndpointRecord[] = [
   { method: 'ANY', path: '/api/ai/*', domain: 'ai', auth: 'mixed', express: 'capability-gated', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'aiAssistant', notes: 'AI includes public status/task metadata and authenticated execution. Each concrete handler must enforce its own route/resource authorization.' },
   { method: 'GET', path: '/api/realtime/status', domain: 'realtime', auth: 'public', express: 'preview-adapter', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'realtime', migration: '0031_realtime_tickets.sql' },
   { method: 'POST', path: '/api/realtime/ticket', domain: 'realtime', auth: 'user', express: 'preview-adapter', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'realtime', migration: '0031_realtime_tickets.sql', notes: 'Issues 30s single-use origin-bound WebSocket connection ticket; stores only SHA-256 hash.' },
+  { method: 'ANY', path: '/api/world/*', domain: 'realtime', auth: 'user', express: 'worker-only', worker: 'capability-gated', proxy: 'forwarded', capabilityKey: 'realtime', migration: '0035_world_multiplayer_servers.sql', notes: 'NOCTURNE World-only 25-player server directory, matchmaking, Join Friend, invitations, and two-phase server switching. Never applies limits to Work/Projects/Academy.' },
   { method: 'ANY', path: '/api/admin/*', domain: 'admin', auth: 'mod', express: 'parity', worker: 'parity', proxy: 'forwarded' },
 ];
 

@@ -56,12 +56,17 @@ import {
   jsonResponse,
   preflightResponse,
   readJsonBody,
+  resolveRequestId,
   resolveSessionTransport,
   verifyCsrf,
 } from './http.ts';
 import { toPublicUser } from './mappers.ts';
 import { checkDistributedRateLimit, extractTrustedClientIp, RATE_LIMIT_POLICIES } from './rateLimit.ts';
-import { TRUSTED_PROXY_IP_HEADERS, verifyTrustedProxyIpHeaders } from '../../src/lib/trustedProxyIp.ts';
+import {
+  TRUSTED_PROXY_IP_HEADERS,
+  type TrustedProxyIpFailureReason,
+  verifyTrustedProxyIpDetailed,
+} from '../../src/lib/trustedProxyIp.ts';
 import {
   addCommunityComment,
   addDiscussionComment,
@@ -145,9 +150,16 @@ import {
   notifyRealtimeUserRevoked,
 } from './realtime.ts';
 export { NocturneRealtimeHubDO } from './realtimeDo.ts';
+export { NocturneWorldDirectoryDO } from './worldDirectoryDo.ts';
+import { handleWorldServersRoute } from './worldServers.ts';
 import { NOCTURNE_WS_PATH } from '../../src/lib/nocturneRealtime.ts';
 import type { RuntimeCapabilitiesResponse } from '../../src/lib/apiEndpointRegistry.ts';
-import { normalizeEnvironment, parseExactOrigin } from '../../src/lib/runtimeConfig.ts';
+import {
+  evaluateOriginConfigReadiness,
+  normalizeEnvironment,
+  parseCanonicalAppOrigin,
+} from '../../src/lib/runtimeConfig.ts';
+import { resolveAiProviderConfig, toPublicAiDiagnostics } from '../../src/lib/aiProviderConfig.ts';
 import type { Env } from './types.ts';
 
 function getIntegrationStatus(env: Env): IntegrationStatus {
@@ -199,20 +211,49 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     return preflightResponse(request, env);
   }
 
+  const requestId = resolveRequestId(request);
   const transport = resolveSessionTransport(env);
   const { token, source: authSource } = extractSessionToken(request, env);
-  const verifiedProxyIp = await verifyTrustedProxyIpHeaders(
+  const proxyVerification = await verifyTrustedProxyIpDetailed(
     request.headers,
     env.PROXY_IP_HMAC_SECRET,
     method,
     pathname,
   );
+  const verifiedProxyIp = proxyVerification.ok ? proxyVerification.clientIp : null;
   const trustedClientIp = verifiedProxyIp ?? extractTrustedClientIp(request);
   const isPagesProxyHop = request.headers.get(TRUSTED_PROXY_IP_HEADERS.hop) === 'pages';
   const isStrictEnvironment = ['production', 'staging'].includes((env.ENVIRONMENT ?? '').toLowerCase());
-  if (isPagesProxyHop && isStrictEnvironment && isMutatingMethod(method) && !verifiedProxyIp) {
+
+  const proxyFailureRemediation: Record<TrustedProxyIpFailureReason, string> = {
+    secret_missing: 'Set PROXY_IP_HMAC_SECRET (32+ characters, identical value) in both Cloudflare Pages and Worker secrets.',
+    secret_too_short: 'Replace PROXY_IP_HMAC_SECRET with a random secret of at least 32 characters in both Pages and Worker secrets.',
+    headers_missing: 'Ensure PROXY_IP_HMAC_SECRET is configured in Cloudflare Pages and requests arrive via Cloudflare edge (with cf-connecting-ip).',
+    invalid_ip: 'Verify the Pages proxy forwards Cloudflare cf-connecting-ip unchanged when signing requests.',
+    invalid_timestamp: 'Verify the Pages proxy is running the latest deployment and system clocks are synchronized.',
+    expired: 'Retry the request; check clock skew between Cloudflare Pages and the Worker.',
+    signature_invalid: 'Ensure PROXY_IP_HMAC_SECRET matches exactly between Cloudflare Pages and the Worker, and retry.',
+  };
+
+  if (isPagesProxyHop && isStrictEnvironment && isMutatingMethod(method) && !proxyVerification.ok) {
+    const diagnosticCode = `proxy_${proxyVerification.reason}`;
+    const errorMessage =
+      proxyVerification.reason === 'secret_missing' || proxyVerification.reason === 'secret_too_short'
+        ? 'The Pages proxy could not authenticate client IP metadata. Configure PROXY_IP_HMAC_SECRET in both Cloudflare runtimes.'
+        : proxyVerification.reason === 'signature_invalid'
+          ? 'The Pages proxy signature could not be verified. Confirm PROXY_IP_HMAC_SECRET matches in both Cloudflare runtimes.'
+          : proxyVerification.reason === 'expired'
+            ? 'The Pages proxy signature expired before reaching the Worker. Retry the request.'
+            : 'The Pages proxy did not supply verifiable signed request metadata.';
     return jsonResponse(
-      { error: 'The Pages proxy could not authenticate client IP metadata. Configure PROXY_IP_HMAC_SECRET in both Cloudflare runtimes.', code: 'PROXY_IP_VERIFICATION_UNAVAILABLE' },
+      {
+        error: errorMessage,
+        code: 'PROXY_IP_VERIFICATION_UNAVAILABLE',
+        diagnosticCode,
+        layer: 'worker_proxy_verification',
+        remediation: proxyFailureRemediation[proxyVerification.reason],
+        requestId,
+      },
       503,
       request,
       env,
@@ -225,7 +266,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   // mutation whose browser Origin differs from its own request origin, then signs the
   // Pages hop. Only after verifying that signature may the Worker translate that
   // validated preview Origin to the canonical APP_PUBLIC_URL used by the CSRF allowlist.
-  const canonicalAppOrigin = parseExactOrigin(env.APP_PUBLIC_URL);
+  const canonicalAppOrigin = parseCanonicalAppOrigin(env.APP_PUBLIC_URL);
   if (
     isPagesProxyHop &&
     verifiedProxyIp &&
@@ -241,7 +282,27 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   // CSRF / Origin validation on all state-changing routes
   const csrf = verifyCsrf(request, env, authSource);
   if (!csrf.ok) {
-    return jsonResponse({ error: csrf.error }, 403, request, env, { noStore: true });
+    const proxyNote =
+      isPagesProxyHop && !proxyVerification.ok && csrf.code === 'WORKER_ORIGIN_NOT_ALLOWED'
+        ? {
+            diagnosticCode: `proxy_${proxyVerification.reason}`,
+            remediation: proxyFailureRemediation[proxyVerification.reason],
+          }
+        : {};
+    return jsonResponse(
+      {
+        error: csrf.error,
+        code: csrf.code,
+        layer: csrf.layer,
+        remediation: csrf.remediation,
+        ...proxyNote,
+        requestId,
+      },
+      403,
+      request,
+      env,
+      { noStore: true },
+    );
   }
 
   // Distributed D1-backed rate limiting on auth, AI, and mutating routes (pair with WAF rules for edge absorption)
@@ -312,10 +373,22 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
         : undefined;
       return {
         user: null,
-        response: jsonResponse({ error: 'Sign in required for this action.' }, 401, request, env, {
-          noStore: true,
-          setCookie: clearCookie,
-        }),
+        response: jsonResponse(
+          {
+            error: 'Sign in required for this action.',
+            code: 'AUTH_REQUIRED',
+            layer: 'worker_auth',
+            remediation: 'Sign in to Draftwork and retry this request.',
+            requestId,
+          },
+          401,
+          request,
+          env,
+          {
+            noStore: true,
+            setCookie: clearCookie,
+          },
+        ),
       };
     }
     return { user, response: null };
@@ -347,6 +420,8 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
       hasD1Table(env, 'rate_limit_events'),
       hasD1Table(env, 'user_personalization'),
     ]);
+    const originConfig = evaluateOriginConfigReadiness(env);
+    const academyAiDiagnostics = toPublicAiDiagnostics(resolveAiProviderConfig(env, 'academy'));
     return jsonResponse(
       {
         status: d1Ok ? 'ok' : 'degraded',
@@ -356,7 +431,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           d1: d1Ok,
           distributedRateLimitEvents: rateLimitEventsReady,
           userPersonalization: personalizationReady,
-          signedProxyClientIp: Boolean(env.PROXY_IP_HMAC_SECRET && env.PROXY_IP_HMAC_SECRET.length >= 32),
+          signedProxyClientIp: originConfig.proxyHmacSecretConfigured,
           r2: false,
           kv: false,
           durableObjects: isRealtimeConfigured(env),
@@ -364,6 +439,15 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
           githubOAuth: getGithubOAuthStatus(env).oauthReady,
           emailDelivery: resolveEmailConfig(env).configured,
           emailProvider: resolveEmailConfig(env).provider,
+        },
+        configReadiness: {
+          originConfig,
+          academyAi: {
+            configured: academyAiDiagnostics.configured,
+            diagnosticCode: academyAiDiagnostics.diagnosticCode,
+            provider: academyAiDiagnostics.provider,
+            model: academyAiDiagnostics.model,
+          },
         },
         sessionTransport: transport,
       },
@@ -382,7 +466,7 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
     const emailCfg = resolveEmailConfig(env);
     const github = getGithubOAuthStatus(env);
     const aiStatus = getAiAssistantProviderStatus(env);
-    const academyAiReady = Boolean(env.ACADEMY_AI_API_KEY || env.GEMINI_API_KEY);
+    const academyAiReady = resolveAiProviderConfig(env, 'academy').configured;
     const youtubeReady = Boolean(env.YOUTUBE_API_KEY);
     const payload: RuntimeCapabilitiesResponse = {
       runtime: 'cloudflare-workers',
@@ -657,6 +741,16 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
 
   const realtimeResponse = await handleRealtimeHttpRoute(request, env, pathname, method, token, requireAuth);
   if (realtimeResponse) return realtimeResponse;
+
+  const worldServersResponse = await handleWorldServersRoute(
+    request,
+    env,
+    pathname,
+    method,
+    requireAuth,
+    () => resolveSessionUser(env.DB, token),
+  );
+  if (worldServersResponse) return worldServersResponse;
 
   const emailResponse = await handleEmailWorkerRoute(request, env, pathname, method, requireAuth);
   if (emailResponse) return emailResponse;

@@ -76,7 +76,7 @@ import {
   toPublicAiDiagnostics,
   type AiErrorCode,
 } from '../../src/lib/aiProviderConfig.ts';
-import { jsonResponse, readJsonBody } from './http.ts';
+import { jsonResponse, readJsonBody, resolveRequestId } from './http.ts';
 import type { UserRow } from './mappers.ts';
 import type { Env } from './types.ts';
 
@@ -1324,6 +1324,9 @@ export async function handleAcademyWorkerRoute(
           error: config.diagnosticMessage || 'Configure an explicit Academy AI provider, model, and matching credentials in Worker secrets.',
           code: 'ai_not_configured',
           diagnosticCode: config.diagnosticCode,
+          layer: 'academy_ai',
+          remediation: 'Configure ACADEMY_AI_PROVIDER, ACADEMY_AI_MODEL, and the matching API key secret in Worker settings.',
+          requestId: resolveRequestId(request),
         }, 503, request, env, { noStore: true });
       }
       const usageReservation = await reserveAcademyAiUsage(
@@ -1395,6 +1398,12 @@ export async function handleAcademyWorkerRoute(
         return jsonResponse({
           error: generated.statusNote || 'The configured AI provider could not generate a curriculum.',
           code: generated.errorCode || 'ai_generation_unavailable',
+          layer: 'academy_ai',
+          remediation:
+            generated.errorCode === 'AI_NOT_CONFIGURED'
+              ? 'Configure ACADEMY_AI_PROVIDER, ACADEMY_AI_MODEL, and the matching API key secret in Worker settings.'
+              : 'Verify the configured AI provider credentials, model name, and quota, then retry.',
+          requestId: resolveRequestId(request),
         }, failureStatus, request, env, { noStore: true });
       }
       const strictParsed = parseStrictPlanJson(generated.text);

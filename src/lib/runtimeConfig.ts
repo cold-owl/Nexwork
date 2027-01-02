@@ -53,6 +53,33 @@ export function parseExactOrigin(raw: string | undefined | null): string | null 
   }
 }
 
+/**
+ * Parses a configured canonical APP_PUBLIC_URL origin, safely stripping root
+ * trailing slashes (e.g. `https://app.example.com/` -> `https://app.example.com`)
+ * while still rejecting paths, queries, fragments, credentials, `*`, and `null`.
+ */
+export function parseCanonicalAppOrigin(
+  raw: string | undefined | null,
+  options?: { requireHttps?: boolean },
+): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '*' || trimmed === 'null') return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.pathname !== '/' || parsed.search || parsed.hash) return null;
+    if (options?.requireHttps) {
+      const isLoopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (parsed.protocol !== 'https:' && !isLoopback) return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
 export function parseExactOriginList(
   raw: string | undefined | null,
   options?: { requireHttps?: boolean },
@@ -300,3 +327,130 @@ export function resolveConfiguredUpstreamOrigin(env: {
 
   return { ok: true, origin: targetOrigin };
 }
+
+export interface OriginConfigReadinessIssue {
+  key: 'APP_PUBLIC_URL' | 'ALLOWED_ORIGINS' | 'PROXY_IP_HMAC_SECRET';
+  code:
+    | 'APP_PUBLIC_URL_MISSING'
+    | 'APP_PUBLIC_URL_INVALID'
+    | 'APP_PUBLIC_URL_TRAILING_SLASH_NORMALIZED'
+    | 'ALLOWED_ORIGINS_INVALID_ENTRIES'
+    | 'NO_VALID_ORIGINS'
+    | 'PROXY_SECRET_MISSING'
+    | 'PROXY_SECRET_TOO_SHORT';
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+export interface OriginConfigReadiness {
+  environment: RuntimeEnvironment;
+  ready: boolean;
+  appPublicUrlConfigured: boolean;
+  appPublicUrlValid: boolean;
+  appPublicUrlTrailingSlashNormalized: boolean;
+  allowedOriginsCount: number;
+  invalidAllowedOriginsCount: number;
+  effectiveAllowedOriginsCount: number;
+  proxyHmacSecretConfigured: boolean;
+  issues: OriginConfigReadinessIssue[];
+}
+
+/**
+ * Produces a secret-free readiness snapshot for origin/CSRF and Pages-to-Worker
+ * proxy HMAC configuration. Never returns secret values, lengths, or raw invalid entries.
+ */
+export function evaluateOriginConfigReadiness(env: {
+  ENVIRONMENT?: string;
+  NODE_ENV?: string;
+  APP_PUBLIC_URL?: string;
+  ALLOWED_ORIGINS?: string;
+  PROXY_IP_HMAC_SECRET?: string;
+}): OriginConfigReadiness {
+  const environment = normalizeEnvironment(env.ENVIRONMENT ?? env.NODE_ENV);
+  const isStrict = environment === 'production' || environment === 'staging';
+  const issues: OriginConfigReadinessIssue[] = [];
+
+  const rawAppUrl = env.APP_PUBLIC_URL?.trim() ?? '';
+  const appPublicUrlConfigured = rawAppUrl.length > 0;
+  const canonicalAppOrigin = parseCanonicalAppOrigin(rawAppUrl, { requireHttps: isStrict });
+  const appPublicUrlValid = Boolean(canonicalAppOrigin);
+  const appPublicUrlTrailingSlashNormalized =
+    appPublicUrlValid && rawAppUrl !== canonicalAppOrigin && rawAppUrl.replace(/\/+$/, '') === canonicalAppOrigin;
+
+  if (!appPublicUrlConfigured && isStrict) {
+    issues.push({
+      key: 'APP_PUBLIC_URL',
+      code: 'APP_PUBLIC_URL_MISSING',
+      severity: 'error',
+      message: 'APP_PUBLIC_URL is not configured.',
+    });
+  } else if (appPublicUrlConfigured && !appPublicUrlValid) {
+    issues.push({
+      key: 'APP_PUBLIC_URL',
+      code: 'APP_PUBLIC_URL_INVALID',
+      severity: isStrict ? 'error' : 'warning',
+      message: 'APP_PUBLIC_URL must be an exact http(s) origin without paths, queries, fragments, or credentials.',
+    });
+  } else if (appPublicUrlTrailingSlashNormalized) {
+    issues.push({
+      key: 'APP_PUBLIC_URL',
+      code: 'APP_PUBLIC_URL_TRAILING_SLASH_NORMALIZED',
+      severity: 'warning',
+      message: 'APP_PUBLIC_URL has a trailing slash; it is normalized automatically, though removing it is recommended.',
+    });
+  }
+
+  const parsedOrigins = parseExactOriginList(env.ALLOWED_ORIGINS, { requireHttps: isStrict });
+  if (parsedOrigins.invalidEntries.length > 0) {
+    issues.push({
+      key: 'ALLOWED_ORIGINS',
+      code: 'ALLOWED_ORIGINS_INVALID_ENTRIES',
+      severity: isStrict ? 'error' : 'warning',
+      message: `${parsedOrigins.invalidEntries.length} ALLOWED_ORIGINS entr${parsedOrigins.invalidEntries.length === 1 ? 'y was' : 'ies were'} ignored because they are not exact origins.`,
+    });
+  }
+
+  const effectiveSet = new Set<string>(parsedOrigins.origins);
+  if (canonicalAppOrigin) effectiveSet.add(canonicalAppOrigin);
+
+  if (effectiveSet.size === 0) {
+    issues.push({
+      key: 'ALLOWED_ORIGINS',
+      code: 'NO_VALID_ORIGINS',
+      severity: isStrict ? 'error' : 'warning',
+      message: 'No valid frontend origins are configured via ALLOWED_ORIGINS or APP_PUBLIC_URL.',
+    });
+  }
+
+  const rawSecret = env.PROXY_IP_HMAC_SECRET ?? '';
+  const proxyHmacSecretConfigured = rawSecret.length >= 32;
+  if (!rawSecret.trim()) {
+    issues.push({
+      key: 'PROXY_IP_HMAC_SECRET',
+      code: 'PROXY_SECRET_MISSING',
+      severity: isStrict ? 'error' : 'warning',
+      message: 'PROXY_IP_HMAC_SECRET is not configured for Pages-to-Worker proxy verification.',
+    });
+  } else if (!proxyHmacSecretConfigured) {
+    issues.push({
+      key: 'PROXY_IP_HMAC_SECRET',
+      code: 'PROXY_SECRET_TOO_SHORT',
+      severity: 'error',
+      message: 'PROXY_IP_HMAC_SECRET must be at least 32 characters long.',
+    });
+  }
+
+  return {
+    environment,
+    ready: !issues.some((issue) => issue.severity === 'error'),
+    appPublicUrlConfigured,
+    appPublicUrlValid,
+    appPublicUrlTrailingSlashNormalized,
+    allowedOriginsCount: parsedOrigins.origins.length,
+    invalidAllowedOriginsCount: parsedOrigins.invalidEntries.length,
+    effectiveAllowedOriginsCount: effectiveSet.size,
+    proxyHmacSecretConfigured,
+    issues,
+  };
+}
+

@@ -24,21 +24,70 @@ export interface ClassifiedAcademyApiError {
   message: string;
   status?: number;
   code?: string;
+  layer?: string;
+  diagnosticCode?: string;
+  requestId?: string;
 }
 
-const SECURITY_CONFIG_RE = /\b(csrf|cors|cross[- ]origin|origin|same[- ]origin|protection header)\b/i;
+const SECURITY_CONFIG_RE = /\b(csrf|cors|cross[- ]origin|origin|same[- ]origin|protection header|proxy_ip_verification_unavailable)\b/i;
 
-function readErrorFields(error: unknown): { status?: number; code?: string; message: string; name?: string } {
+function readErrorFields(error: unknown): {
+  status?: number;
+  code?: string;
+  layer?: string;
+  remediation?: string;
+  diagnosticCode?: string;
+  requestId?: string;
+  message: string;
+  name?: string;
+} {
   if (error && typeof error === 'object') {
-    const e = error as { status?: unknown; code?: unknown; message?: unknown; name?: unknown };
+    const e = error as {
+      status?: unknown;
+      code?: unknown;
+      layer?: unknown;
+      remediation?: unknown;
+      diagnosticCode?: unknown;
+      requestId?: unknown;
+      message?: unknown;
+      name?: unknown;
+    };
+    const str = (v: unknown): string | undefined =>
+      typeof v === 'string' && v.trim() ? v.trim() : undefined;
     return {
       status: typeof e.status === 'number' ? e.status : undefined,
-      code: typeof e.code === 'string' && e.code.trim() ? e.code.trim() : undefined,
-      message: typeof e.message === 'string' && e.message.trim() ? e.message.trim() : '',
+      code: str(e.code),
+      layer: str(e.layer),
+      remediation: str(e.remediation),
+      diagnosticCode: str(e.diagnosticCode),
+      requestId: str(e.requestId),
+      message: str(e.message) ?? '',
       name: typeof e.name === 'string' ? e.name : undefined,
     };
   }
   return { message: '' };
+}
+
+function appendRequestId(message: string, requestId?: string): string {
+  if (!requestId || message.includes(requestId)) return message;
+  return `${message} (Request ID: ${requestId})`;
+}
+
+function formatLayerLabel(layer?: string): string | null {
+  switch (layer) {
+    case 'pages_proxy':
+      return 'Pages proxy';
+    case 'worker_proxy_verification':
+      return 'Worker proxy verification';
+    case 'worker_csrf':
+      return 'Worker CSRF/origin check';
+    case 'worker_auth':
+      return 'Worker authentication';
+    case 'academy_ai':
+      return 'Academy AI provider';
+    default:
+      return null;
+  }
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -48,7 +97,10 @@ export function isAbortError(error: unknown): boolean {
 /**
  * Deterministically classifies Academy API errors so users see accurate causes:
  * - 401 -> authentication required
- * - 403 -> CSRF/CORS/origin rejection (security configuration) vs permission denied
+ * - 403 -> Pages proxy vs Worker CSRF/origin rejection (security configuration) vs permission denied
+ * - 503 PROXY_IP_VERIFICATION_UNAVAILABLE -> signed proxy configuration failure (not AI failure)
+ * - 503 UPSTREAM_* -> Pages proxy upstream configuration error
+ * - 503 ai_not_configured -> explicit AI provider configuration error
  * - 409 -> state conflict or prerequisite issue
  * - 429 -> rate or usage limit
  * - 5xx -> service or provider failure
@@ -56,29 +108,39 @@ export function isAbortError(error: unknown): boolean {
  * - 0 / network -> connection error
  */
 export function classifyAcademyApiError(error: unknown): ClassifiedAcademyApiError {
-  const { status, code, message } = readErrorFields(error);
+  const { status, code, layer, remediation, diagnosticCode, requestId, message } = readErrorFields(error);
   const combined = `${code ?? ''} ${message}`;
+  const layerLabel = formatLayerLabel(layer);
 
   if (status === 401) {
+    const base = message || 'Authentication is required. Sign in to continue using the Academy.';
     return {
       kind: 'unauthorized',
       viewState: 'unauthorized',
       status,
       code,
-      message: message || 'Authentication is required. Sign in to continue using the Academy.',
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(base, requestId),
     };
   }
 
   if (status === 403) {
-    if (SECURITY_CONFIG_RE.test(combined)) {
+    if (SECURITY_CONFIG_RE.test(combined) || layer === 'pages_proxy' || layer === 'worker_csrf') {
+      const prefix = layerLabel ? `Request security/configuration error (${layerLabel})` : 'Request security/configuration error';
+      const detail = message || 'Request blocked by security configuration (CSRF/CORS/origin check).';
+      const guidance =
+        remediation || 'Reload the page and ensure you are using the official Draftwork origin.';
       return {
         kind: 'security_config',
         viewState: 'unavailable',
         status,
         code,
-        message: message
-          ? `Request security/configuration error: ${message} Reload the page and ensure you are using the official Draftwork origin.`
-          : 'Request blocked by security configuration (CSRF/CORS/origin check). Reload the page and try again.',
+        layer,
+        diagnosticCode,
+        requestId,
+        message: appendRequestId(`${prefix}: ${detail} ${guidance}`, requestId),
       };
     }
     return {
@@ -86,7 +148,36 @@ export function classifyAcademyApiError(error: unknown): ClassifiedAcademyApiErr
       viewState: 'unauthorized',
       status,
       code,
-      message: message || 'Access denied. You do not have permission to perform this action.',
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(
+        message || 'Access denied. You do not have permission to perform this action.',
+        requestId,
+      ),
+    };
+  }
+
+  if (
+    status === 503 &&
+    (code === 'PROXY_IP_VERIFICATION_UNAVAILABLE' ||
+      code === 'UPSTREAM_NOT_CONFIGURED' ||
+      code === 'UPSTREAM_NOT_ALLOWLISTED' ||
+      code === 'UPSTREAM_INVALID' ||
+      layer === 'worker_proxy_verification')
+  ) {
+    const prefix = layerLabel ? `Proxy security/configuration error (${layerLabel})` : 'Proxy security/configuration error';
+    const detail = message || 'The Pages-to-Worker proxy could not be verified or reached.';
+    const guidance = remediation || 'Check Pages and Worker proxy environment settings.';
+    return {
+      kind: 'security_config',
+      viewState: 'unavailable',
+      status,
+      code,
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(`${prefix}: ${detail} ${guidance}`, requestId),
     };
   }
 
@@ -96,7 +187,13 @@ export function classifyAcademyApiError(error: unknown): ClassifiedAcademyApiErr
       viewState: 'validation_error',
       status,
       code,
-      message: message || 'This action conflicts with your current lesson or session state. Refresh and try again.',
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(
+        message || 'This action conflicts with your current lesson or session state. Refresh and try again.',
+        requestId,
+      ),
     };
   }
 
@@ -106,17 +203,45 @@ export function classifyAcademyApiError(error: unknown): ClassifiedAcademyApiErr
       viewState: 'unavailable',
       status,
       code,
-      message: message || 'Rate or usage limit reached. Please wait before trying again.',
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(
+        message || 'Rate or usage limit reached. Please wait before trying again.',
+        requestId,
+      ),
     };
   }
 
   if (typeof status === 'number' && status >= 500 && status <= 599) {
+    if (code === 'ai_not_configured' || code === 'AI_NOT_CONFIGURED') {
+      const detail = message || 'The Academy AI provider is not configured.';
+      const guidance = remediation
+        ? ` ${remediation}`
+        : ' Configure ACADEMY_AI_PROVIDER, ACADEMY_AI_MODEL, and the matching API key secret.';
+      return {
+        kind: 'provider_error',
+        viewState: 'provider_error',
+        status,
+        code,
+        layer,
+        diagnosticCode,
+        requestId,
+        message: appendRequestId(`AI provider not configured: ${detail}${guidance}`, requestId),
+      };
+    }
     return {
       kind: 'provider_error',
       viewState: 'provider_error',
       status,
       code,
-      message: message || 'The Academy service or AI provider is temporarily unavailable. Please retry.',
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(
+        message || 'The Academy service or AI provider is temporarily unavailable. Please retry.',
+        requestId,
+      ),
     };
   }
 
@@ -126,7 +251,10 @@ export function classifyAcademyApiError(error: unknown): ClassifiedAcademyApiErr
       viewState: 'validation_error',
       status,
       code,
-      message: message || 'Please check your input and try again.',
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(message || 'Please check your input and try again.', requestId),
     };
   }
 
@@ -136,7 +264,13 @@ export function classifyAcademyApiError(error: unknown): ClassifiedAcademyApiErr
       viewState: 'unavailable',
       status,
       code,
-      message: message || 'Could not reach the Draftwork API. Check your connection and retry.',
+      layer,
+      diagnosticCode,
+      requestId,
+      message: appendRequestId(
+        message || 'Could not reach the Draftwork API. Check your connection and retry.',
+        requestId,
+      ),
     };
   }
 
@@ -145,7 +279,10 @@ export function classifyAcademyApiError(error: unknown): ClassifiedAcademyApiErr
     viewState: 'unavailable',
     status,
     code,
-    message: message || 'Could not refresh Academy data right now.',
+    layer,
+    diagnosticCode,
+    requestId,
+    message: appendRequestId(message || 'Could not refresh Academy data right now.', requestId),
   };
 }
 

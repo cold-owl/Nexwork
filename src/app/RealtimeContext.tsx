@@ -48,11 +48,27 @@ import {
   type RoomMembershipTarget,
 } from '../lib/worldRoomMembership';
 
+import {
+  MAX_WORLD_SERVER_PLAYERS,
+  WORLD_SERVERS_API_BASE,
+  type WorldServerFullErrorPayload,
+  type WorldServerReservationResponse,
+  type WorldServerSummary,
+} from '../lib/worldServerDirectory';
+
 export type RealtimeConnectionStatus =
   | 'disconnected'
   | 'connecting'
   | 'connected'
   | 'reconnecting'
+  | 'unavailable';
+
+export type WorldConnectionStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'server_full'
   | 'unavailable';
 
 interface RoomJoinMetadata {
@@ -84,6 +100,19 @@ interface RealtimeContextValue {
   sendInvite: (targetUserId: string, roomScope: string, roomLabel: string, route: string) => void;
   dismissInvite: () => void;
   clearRoomError: () => void;
+  // Independent NOCTURNE World multiplayer server state (never coupled to Workrooms/Projects)
+  worldConnectionStatus: WorldConnectionStatus;
+  currentWorldServerId: string | null;
+  currentWorldServerName: string | null;
+  worldMaxPlayers: number;
+  worldServerError: string | null;
+  worldServerAlternatives: WorldServerSummary[];
+  worldSwitchInFlight: boolean;
+  switchWorldServer: (
+    targetServerId: string,
+    options?: { reservationId?: string | null; serverName?: string | null },
+  ) => Promise<{ ok: boolean; error?: string; code?: string; alternatives?: WorldServerSummary[] }>;
+  quickJoinWorldServer: () => Promise<{ ok: boolean; error?: string }>;
 }
 
 const RealtimeContext = createContext<RealtimeContextValue | null>(null);
@@ -128,7 +157,20 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const [pendingInvite, setPendingInvite] = useState<RoomInviteEvent | null>(null);
   const [lastWorkspaceEvent, setLastWorkspaceEvent] = useState<WorkspaceRealtimeEvent | null>(null);
 
+  // World-only server state (kept completely independent of active Work/project sessions)
+  const [worldConnectionStatus, setWorldConnectionStatus] = useState<WorldConnectionStatus>('disconnected');
+  const [currentWorldServerId, setCurrentWorldServerId] = useState<string | null>(null);
+  const [currentWorldServerName, setCurrentWorldServerName] = useState<string | null>(null);
+  const [worldMaxPlayers, setWorldMaxPlayers] = useState<number>(MAX_WORLD_SERVER_PLAYERS);
+  const [worldServerError, setWorldServerError] = useState<string | null>(null);
+  const [worldServerAlternatives, setWorldServerAlternatives] = useState<WorldServerSummary[]>([]);
+  const [worldSwitchInFlight, setWorldSwitchInFlight] = useState<boolean>(false);
+
   const socketRef = useRef<WebSocket | null>(null);
+  const worldSocketRef = useRef<WebSocket | null>(null);
+  const currentWorldServerIdRef = useRef<string | null>(null);
+  currentWorldServerIdRef.current = currentWorldServerId;
+  const worldSwitchInFlightRef = useRef(false);
   const reconnectTimerRef = useRef<number | null>(null);
   const heartbeatTimerRef = useRef<number | null>(null);
   const movementQueueRef = useRef<LatestValueThrottle<LocalMoveEventDetail> | null>(null);
@@ -147,10 +189,35 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   selfUserIdRef.current = selfUserId;
 
   const sendRaw = useCallback((msg: ClientRealtimeMessage): boolean => {
-    const ws = socketRef.current;
+    const encoded = JSON.stringify(msg);
+    if (msg.type === 'presence:status') {
+      let sentAny = false;
+      if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+        try {
+          socketRef.current.send(encoded);
+          sentAny = true;
+        } catch {
+          // ignore
+        }
+      }
+      if (worldSocketRef.current && worldSocketRef.current.readyState === WebSocket.OPEN) {
+        try {
+          worldSocketRef.current.send(encoded);
+          sentAny = true;
+        } catch {
+          // ignore
+        }
+      }
+      return sentAny;
+    }
+    const isWorldScoped = msg.type === 'presence:move' || msg.type === 'world:leave';
+    const ws =
+      isWorldScoped && worldSocketRef.current && worldSocketRef.current.readyState === WebSocket.OPEN
+        ? worldSocketRef.current
+        : socketRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     try {
-      ws.send(JSON.stringify(msg));
+      ws.send(encoded);
       return true;
     } catch {
       return false;
@@ -375,6 +442,15 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       setParticipantsMap(new Map());
       setRoomMessages([]);
       setRoomError(null);
+      if (worldSocketRef.current) {
+        worldSocketRef.current.close();
+        worldSocketRef.current = null;
+      }
+      setWorldConnectionStatus('disconnected');
+      setCurrentWorldServerId(null);
+      setCurrentWorldServerName(null);
+      setWorldServerError(null);
+      setWorldServerAlternatives([]);
       setPendingInvite(null);
       return;
     }
@@ -468,10 +544,17 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       if (!rtStatus.available) {
         stopReconnect = true;
         setStatus('unavailable');
+        setWorldConnectionStatus('unavailable');
         setUnavailableReason(rtStatus.reason ?? 'Live realtime is not configured in this environment.');
         setParticipantsMap(new Map());
         setRoomMessages([]);
         return;
+      }
+      if (rtStatus.worldMultiplayer) {
+        setWorldMaxPlayers(rtStatus.worldMultiplayer.maxPlayersPerServer);
+        if (!rtStatus.worldMultiplayer.enabled) {
+          setWorldConnectionStatus('unavailable');
+        }
       }
 
       // 2. Request a short-lived, single-use, origin-bound WebSocket connection ticket
@@ -746,6 +829,11 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
         socketRef.current.close();
         socketRef.current = null;
       }
+      if (worldSocketRef.current) {
+        worldSocketRef.current.onclose = null;
+        worldSocketRef.current.close();
+        worldSocketRef.current = null;
+      }
     };
   }, [user]);
 
@@ -803,6 +891,248 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
   const dismissInvite = useCallback(() => setPendingInvite(null), []);
   const clearRoomError = useCallback(() => setRoomError(null), []);
 
+  /**
+   * Two-phase atomic World server transfer.
+   * NEVER closes, disconnects, or resets `socketRef` (Work / Projects / Academy).
+   * Only swaps `worldSocketRef` after the destination server confirms `presence:snapshot`.
+   */
+  const switchWorldServer = useCallback(
+    async (
+      targetServerId: string,
+      options?: { reservationId?: string | null; serverName?: string | null },
+    ): Promise<{ ok: boolean; error?: string; code?: string; alternatives?: WorldServerSummary[] }> => {
+      if (!user) {
+        return { ok: false, error: 'Sign in required to join a World server.' };
+      }
+      if (worldSwitchInFlightRef.current) {
+        return { ok: false, error: 'A server switch is already in progress.' };
+      }
+      const fromServerId = currentWorldServerIdRef.current;
+      worldSwitchInFlightRef.current = true;
+      setWorldSwitchInFlight(true);
+      setWorldServerError(null);
+      setWorldServerAlternatives([]);
+      setWorldConnectionStatus('connecting');
+
+      let reservationId = options?.reservationId ?? null;
+      let resolvedServerName = options?.serverName ?? targetServerId;
+      let transferCommitted = false;
+
+      const cancelReservationBestEffort = async () => {
+        if (!reservationId || transferCommitted) return;
+        await apiRequest(`${WORLD_SERVERS_API_BASE}/transfer/cancel`, {
+          method: 'POST',
+          body: JSON.stringify({ reservationId, serverId: targetServerId }),
+        }).catch(() => {});
+      };
+
+      try {
+        // 1. Reserve destination slot (if not already reserved by Join Friend / Accept Invite)
+        if (!reservationId) {
+          const endpoint = fromServerId
+            ? `${WORLD_SERVERS_API_BASE}/transfer`
+            : `${WORLD_SERVERS_API_BASE}/join`;
+          const payload = fromServerId
+            ? { toServerId: targetServerId, fromServerId }
+            : { serverId: targetServerId };
+          try {
+            const res = await apiRequest<WorldServerReservationResponse>(endpoint, {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            });
+            reservationId = res.reservationId;
+            resolvedServerName = res.serverName || resolvedServerName;
+            setWorldMaxPlayers(res.maxPlayers);
+          } catch (err) {
+            if (err instanceof ApiError && err.status === 409) {
+              const body = err.data as Partial<WorldServerFullErrorPayload> | undefined;
+              const alternatives = Array.isArray(body?.alternatives) ? body.alternatives : [];
+              setWorldServerAlternatives(alternatives);
+              setWorldServerError(body?.error ?? err.message);
+              setWorldConnectionStatus(fromServerId ? 'connected' : 'server_full');
+              return { ok: false, error: body?.error ?? err.message, code: body?.code ?? 'SERVER_FULL', alternatives };
+            }
+            const msg = err instanceof Error ? err.message : 'Destination server is unavailable.';
+            setWorldServerError(msg);
+            setWorldConnectionStatus(fromServerId ? 'connected' : 'disconnected');
+            return { ok: false, error: msg };
+          }
+        }
+
+        // 2. Mint short-lived ticket strictly bound to (targetServerId, reservationId)
+        const ticketRes = await apiRequest<RealtimeTicketResponse>(REALTIME_TICKET_ENDPOINT, {
+          method: 'POST',
+          body: JSON.stringify({ serverId: targetServerId, reservationId }),
+        });
+
+        const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const socketUrl = new URL(
+          ticketRes.wsUrl || `${proto}//${window.location.host}${ticketRes.wsPath}`,
+          window.location.href,
+        );
+        socketUrl.searchParams.set('ticket', ticketRes.ticket);
+
+        // 3. Connect candidate WebSocket FIRST and wait for confirmed presence:snapshot
+        const candidateWs = new WebSocket(socketUrl.toString());
+        const snapshotParticipants = await new Promise<RemoteParticipant[]>((resolve, reject) => {
+          const timeoutId = window.setTimeout(() => {
+            candidateWs.close();
+            reject(new Error('Timed out connecting to destination World server.'));
+          }, 8_000);
+          candidateWs.onmessage = (ev) => {
+            try {
+              const parsed = JSON.parse(String(ev.data)) as ServerRealtimeMessage;
+              if (parsed.type === 'presence:snapshot') {
+                window.clearTimeout(timeoutId);
+                setSelfUserId(parsed.selfUserId);
+                if (typeof parsed.maxPlayers === 'number') setWorldMaxPlayers(parsed.maxPlayers);
+                resolve(parsed.participants);
+              }
+            } catch {
+              // ignore non-snapshot frames during handshake
+            }
+          };
+          candidateWs.onerror = () => {
+            window.clearTimeout(timeoutId);
+            reject(new Error('Could not establish WebSocket connection to destination server.'));
+          };
+          candidateWs.onclose = () => {
+            window.clearTimeout(timeoutId);
+            reject(new Error('Destination server closed connection before confirmation.'));
+          };
+        });
+
+        // 4. Confirm transfer & release previous World server slot (NEVER touches socketRef / Work!)
+        await apiRequest(`${WORLD_SERVERS_API_BASE}/transfer/confirm`, {
+          method: 'POST',
+          body: JSON.stringify({ toServerId: targetServerId, fromServerId, reservationId }),
+        });
+        transferCommitted = true;
+
+        const previousWorldWs = worldSocketRef.current;
+        worldSocketRef.current = candidateWs;
+        if (previousWorldWs && previousWorldWs !== candidateWs) {
+          previousWorldWs.onclose = null;
+          previousWorldWs.close(1000, 'Switched World server');
+        }
+
+        // Attach steady-state World socket listeners
+        candidateWs.onmessage = (ev) => {
+          if (worldSocketRef.current !== candidateWs) return;
+          let msg: ServerRealtimeMessage;
+          try {
+            msg = JSON.parse(String(ev.data)) as ServerRealtimeMessage;
+          } catch {
+            return;
+          }
+          if (msg.type === 'presence:snapshot') {
+            const next = new Map<string, RemoteParticipant>();
+            for (const p of msg.participants) next.set(p.userId, p);
+            setParticipantsMap(next);
+          } else if (msg.type === 'presence:update') {
+            setParticipantsMap((prev) => {
+              const next = new Map(prev);
+              next.set(msg.participant.userId, msg.participant);
+              return next;
+            });
+          } else if (msg.type === 'presence:leave') {
+            setParticipantsMap((prev) => {
+              if (!prev.has(msg.userId)) return prev;
+              const next = new Map(prev);
+              next.delete(msg.userId);
+              return next;
+            });
+          } else if (msg.type === 'presence:position') {
+            window.dispatchEvent(new CustomEvent(NOCTURNE_REMOTE_POSITION_EVENT, { detail: msg }));
+          } else if (msg.type === 'presence:correction') {
+            window.dispatchEvent(new CustomEvent(NOCTURNE_PRESENCE_CORRECTION_EVENT, { detail: msg }));
+          } else if (msg.type === 'room:invite') {
+            setPendingInvite(msg.invite);
+          } else if (msg.type === 'connection:revoked') {
+            setWorldConnectionStatus('disconnected');
+            setWorldServerError(msg.reason);
+          }
+        };
+        candidateWs.onclose = () => {
+          if (worldSocketRef.current === candidateWs) {
+            worldSocketRef.current = null;
+            setWorldConnectionStatus('reconnecting');
+          }
+        };
+
+        // Reset remote avatar map strictly to destination server's snapshot (zero cross-server avatars!)
+        const nextMap = new Map<string, RemoteParticipant>();
+        for (const p of snapshotParticipants) nextMap.set(p.userId, p);
+        setParticipantsMap(nextMap);
+
+        // Restore player appearance & current physical World location immediately
+        const p = prefsRef.current;
+        candidateWs.send(
+          JSON.stringify({
+            type: 'presence:status',
+            availability: p.availability,
+            visibility: p.presenceVisibility,
+            statusMessage: p.statusMessage,
+            avatarColorHex: p.avatarColorHex,
+            avatarAppearance: p.avatarAppearance,
+            vehicleAppearance: p.vehicleAppearance,
+          } satisfies ClientRealtimeMessage),
+        );
+        if (physicalLocationRef.current && !worldPausedRef.current) {
+          candidateWs.send(
+            JSON.stringify(
+              toRoomJoinMessage({
+                roomScope: `public:${physicalLocationRef.current.districtId}`,
+                districtId: physicalLocationRef.current.districtId,
+                roomId: physicalLocationRef.current.roomId,
+                ...(physicalLocationRef.current.locationKind ? { locationKind: physicalLocationRef.current.locationKind } : {}),
+                ...(physicalLocationRef.current.buildingId ? { buildingId: physicalLocationRef.current.buildingId } : {}),
+                ...(physicalLocationRef.current.stationId ? { stationId: physicalLocationRef.current.stationId } : {}),
+                isProjectScoped: false,
+              }),
+            ),
+          );
+        }
+
+        lastSentMoveRef.current = null;
+        setCurrentWorldServerId(targetServerId);
+        setCurrentWorldServerName(resolvedServerName);
+        setWorldConnectionStatus('connected');
+        setWorldServerError(null);
+        setWorldServerAlternatives([]);
+        return { ok: true };
+      } catch (err) {
+        await cancelReservationBestEffort();
+        const message = err instanceof Error ? err.message : 'Server transfer failed.';
+        setWorldServerError(message);
+        setWorldConnectionStatus(fromServerId ? 'connected' : 'disconnected');
+        return { ok: false, error: message };
+      } finally {
+        worldSwitchInFlightRef.current = false;
+        setWorldSwitchInFlight(false);
+      }
+    },
+    [user],
+  );
+
+  const quickJoinWorldServer = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await apiRequest<WorldServerReservationResponse>(`${WORLD_SERVERS_API_BASE}/quick-join`, {
+        method: 'POST',
+        body: JSON.stringify({ excludeServerId: currentWorldServerIdRef.current ?? undefined }),
+      });
+      const transfer = await switchWorldServer(res.serverId, {
+        reservationId: res.reservationId,
+        serverName: res.serverName,
+      });
+      return transfer.ok ? { ok: true } : { ok: false, error: transfer.error };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not quick-join a World server.';
+      setWorldServerError(msg);
+      return { ok: false, error: msg };
+    }
+  }, [switchWorldServer]);
+
   const participants = useMemo(
     () => Array.from(participantsMap.values()).sort((a, b) => a.displayName.localeCompare(b.displayName)),
     [participantsMap],
@@ -832,6 +1162,15 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       sendInvite,
       dismissInvite,
       clearRoomError,
+      worldConnectionStatus,
+      currentWorldServerId,
+      currentWorldServerName,
+      worldMaxPlayers,
+      worldServerError,
+      worldServerAlternatives,
+      worldSwitchInFlight,
+      switchWorldServer,
+      quickJoinWorldServer,
     }),
     [
       status,
@@ -851,6 +1190,15 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       sendInvite,
       dismissInvite,
       clearRoomError,
+      worldConnectionStatus,
+      currentWorldServerId,
+      currentWorldServerName,
+      worldMaxPlayers,
+      worldServerError,
+      worldServerAlternatives,
+      worldSwitchInFlight,
+      switchWorldServer,
+      quickJoinWorldServer,
     ],
   );
 

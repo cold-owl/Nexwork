@@ -18,31 +18,37 @@ COOKIE_SAME_SITE = "none"
 # Wrangler vars block); keep_vars=true prevents a deploy from blanking/removing them.
 # Comma-separated exact browser origins permitted by CORS and CSRF Origin checks (no wildcards).
 # Configure per environment (staging/production) via Cloudflare dashboard or env-specific wrangler overrides.
-# Keep realtime disabled until D1 migration 0031 and the Durable Object migration
-# below are explicitly deployed and verified in Cloudflare. Separately, D1 migrations
-# 0032 and 0033 are required for production rate limiting and account personalization.
-REALTIME_ENABLED = "false"
+# Cloudflare Durable Object bindings for global workspace realtime (nocturne:global, uncapped)
+# and per-server NOCTURNE World multiplayer instances (world:<serverId>, 25 unique players max).
+#
+# IMPORTANT — Activation in Cloudflare still requires manual deployment steps:
+#   1. Apply pending D1 migrations 0031–0035 (`0035_world_multiplayer_servers.sql` included)
+#      via the gated D1 provisioning workflow after a verified backup.
+#   2. Confirm dashboard-managed vars/secrets (`ALLOWED_ORIGINS`, `APP_PUBLIC_URL`,
+#      `PROXY_IP_HMAC_SECRET`).
+#   3. Deploy with `wrangler deploy`.
+#   4. Verify `GET /api/realtime/status` reports `worldMultiplayer.enabled: true`
+#      and `GET /api/world/servers` returns `world-01`.
+REALTIME_ENABLED = "true"
 
-# Cloudflare D1 primary relational database (only active binding in this phase)
+# Cloudflare D1 primary relational database
 [[d1_databases]]
 binding = "DB"
 database_name = "draftwork-db"
 database_id = "9cc4c558-81e7-4e24-bd7c-67262d55850f"
 migrations_dir = "database/migrations"
 
-# Cloudflare Durable Object realtime hub (unenabled while REALTIME_ENABLED = "false").
-# To activate after deploying migration 0031_realtime_tickets.sql:
-#   1. Uncomment the [[durable_objects.bindings]] and [[migrations]] blocks below.
-#   2. Set REALTIME_ENABLED = "true" for the target environment.
-#   3. Deploy with `wrangler deploy` and verify /api/realtime/status reports durable-objects.
-#
-# [[durable_objects.bindings]]
-# name = "REALTIME_DO"
-# class_name = "NocturneRealtimeHubDO"
-#
-# [[migrations]]
-# tag = "v1"
-# new_sqlite_classes = ["NocturneRealtimeHubDO"]
+[[durable_objects.bindings]]
+name = "REALTIME_DO"
+class_name = "NocturneRealtimeHubDO"
+
+[[durable_objects.bindings]]
+name = "WORLD_DIRECTORY_DO"
+class_name = "NocturneWorldDirectoryDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["NocturneRealtimeHubDO", "NocturneWorldDirectoryDO"]
 
 
 # Environment-specific variables & secrets (configure via `wrangler secret put` or Cloudflare dashboard; never commit values):

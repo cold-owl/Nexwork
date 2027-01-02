@@ -58,6 +58,7 @@ export const PRIVATE_NO_STORE_PREFIXES = [
   '/api/api-keys',
   '/api/ecosystem/me/',
   '/api/realtime/',
+  '/api/world/',
   '/api/economy/',
   '/api/ai/',
   '/api/hiring/',
@@ -160,7 +161,20 @@ const UNTRUSTED_FORWARDING_HEADERS = new Set<string>([
   TRUSTED_PROXY_IP_HEADERS.hop,
 ]);
 
-async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: ProxyEnv): Promise<Headers> {
+function resolveProxyRequestId(request: Request): string {
+  const incoming = request.headers.get('x-request-id')?.trim();
+  if (incoming && /^[a-zA-Z0-9._:-]{8,128}$/.test(incoming)) {
+    return incoming;
+  }
+  return crypto.randomUUID();
+}
+
+async function buildUpstreamHeaders(
+  request: Request,
+  incomingUrl: URL,
+  env: ProxyEnv,
+  requestId: string,
+): Promise<Headers> {
   const out = new Headers();
   request.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
@@ -169,6 +183,8 @@ async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: Pro
     if (lower.startsWith('cf-')) return;
     out.set(key, value);
   });
+
+  out.set('x-request-id', requestId);
 
   // Mark this as a Pages proxy hop even when signing is misconfigured, so the
   // Worker can fail closed on mutations instead of sharing the "unknown" IP bucket.
@@ -196,15 +212,23 @@ async function buildUpstreamHeaders(request: Request, incomingUrl: URL, env: Pro
   return out;
 }
 
-function errorResponse(status: number, body: Record<string, unknown>): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'x-content-type-options': 'nosniff',
-      'cache-control': 'no-store',
+function errorResponse(status: number, requestId: string, body: Record<string, unknown>): Response {
+  return new Response(
+    JSON.stringify({
+      ...body,
+      layer: 'pages_proxy',
+      requestId,
+    }),
+    {
+      status,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'x-content-type-options': 'nosniff',
+        'x-request-id': requestId,
+        'cache-control': 'no-store',
+      },
     },
-  });
+  );
 }
 
 export const MAX_PROXY_API_BODY_BYTES = 1024 * 1024;
@@ -269,41 +293,53 @@ export async function proxyApiRequest(
 ): Promise<Response> {
   const { request, env } = context;
   const incomingUrl = new URL(request.url);
+  const requestId = resolveProxyRequestId(request);
 
   if (!isSafeApiPathname(incomingUrl.pathname)) {
-    return errorResponse(400, { error: 'Invalid API path.', code: 'INVALID_API_PATH' });
+    return errorResponse(400, requestId, {
+      error: 'Invalid API path.',
+      code: 'INVALID_API_PATH',
+      remediation: 'Reload the page and retry using a valid /api/* path.',
+    });
   }
 
   const upstreamResolved = resolveConfiguredUpstreamOrigin(env ?? {});
   if (!upstreamResolved.ok) {
-    return errorResponse(503, {
+    return errorResponse(503, requestId, {
       error: upstreamResolved.error,
       code: upstreamResolved.code,
+      remediation: 'Verify DRAFTWORK_API_ORIGIN and ALLOWED_UPSTREAM_ORIGINS in Cloudflare Pages environment settings.',
     });
   }
 
   const upstreamOrigin = upstreamResolved.origin;
   const upstreamUrl = new URL(`${incomingUrl.pathname}${incomingUrl.search}`, upstreamOrigin);
   if (upstreamUrl.origin !== upstreamOrigin) {
-    return errorResponse(400, { error: 'Invalid API target.', code: 'INVALID_API_TARGET' });
+    return errorResponse(400, requestId, {
+      error: 'Invalid API target.',
+      code: 'INVALID_API_TARGET',
+      remediation: 'Verify DRAFTWORK_API_ORIGIN matches an exact scheme://host[:port] origin.',
+    });
   }
 
   const method = request.method.toUpperCase();
   const isMutating = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
   const browserOrigin = request.headers.get('origin');
   if (isMutating && browserOrigin !== null && parseExactOrigin(browserOrigin) !== incomingUrl.origin) {
-    return errorResponse(403, {
+    return errorResponse(403, requestId, {
       error: 'Cross-origin request blocked.',
       code: 'CROSS_ORIGIN_REQUEST_BLOCKED',
+      remediation: 'Reload the page and submit the request from the same Draftwork origin.',
     });
   }
 
   const hasBody = method !== 'GET' && method !== 'HEAD';
   const boundedBody = hasBody ? await readBoundedRequestBody(request) : { ok: true as const, body: undefined };
   if (!boundedBody.ok) {
-    return errorResponse(boundedBody.status, {
+    return errorResponse(boundedBody.status, requestId, {
       error: boundedBody.error,
       code: boundedBody.code,
+      remediation: 'Reduce the request payload size or check Content-Length headers and retry.',
     });
   }
   const requestBody = boundedBody.body;
@@ -315,14 +351,16 @@ export async function proxyApiRequest(
   try {
     upstreamResponse = await fetchImpl(upstreamUrl.toString(), {
       method,
-      headers: await buildUpstreamHeaders(request, incomingUrl, env),
+      headers: await buildUpstreamHeaders(request, incomingUrl, env, requestId),
       body: requestBody && requestBody.byteLength > 0 ? requestBody : undefined,
       redirect: 'manual',
     });
   } catch {
-    return errorResponse(502, {
+    return errorResponse(502, requestId, {
       error: 'Unable to reach Draftwork API right now. Please try again in a moment.',
+      code: 'UPSTREAM_UNAVAILABLE',
       status: 'upstream_unavailable',
+      remediation: 'Retry shortly or verify the upstream Worker deployment and DRAFTWORK_API_ORIGIN.',
     });
   }
 
@@ -336,6 +374,9 @@ export async function proxyApiRequest(
     responseHeaders.set(key, value);
   });
 
+  if (!responseHeaders.has('x-request-id')) {
+    responseHeaders.set('x-request-id', requestId);
+  }
   responseHeaders.set('x-content-type-options', 'nosniff');
   if (!responseHeaders.has('referrer-policy')) {
     responseHeaders.set('referrer-policy', 'strict-origin-when-cross-origin');

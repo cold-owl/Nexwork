@@ -12,9 +12,9 @@ This guide documents the manual, approval-gated workflow for the configured remo
 - **Provisioning script:** `scripts/d1-provision.mjs`
 - **Manual workflow:** `.github/workflows/d1-provision-once.yml`
 
-The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0034_academy_plan_profile_snapshot.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
+The repository currently defines a contiguous migration sequence from `0001_initial_schema.sql` through `0035_world_multiplayer_servers.sql`. The script also retains legacy baseline and v3 verification modes. Use `verify-full` for the current full-schema assertion; do not mistake the historical `verify` (19-table) or `verify-v3` modes for full-schema verification.
 
-**Separate evidence layers:** CI rehearses the complete 0001–0034 migration chain in an in-memory SQLite database. Remote production D1 was separately migrated and inspected on 2026-12-29. Migration workflow [run #32](https://github.com/cold-owl/Nexwork/actions/runs/52522857909) applied the eight pending migrations and verified 192 tables, 228 indexes, 35 triggers, the complete 33/33 ledger, and zero foreign-key violations. The subsequent read-only [inspect run #33](https://github.com/cold-owl/Nexwork/actions/runs/52525854149) confirmed `FULL_SCHEMA_UP_TO_DATE`, 0 pending migrations, 192/192 row-count inspections, and 0 FK violations.
+**Separate evidence layers:** CI rehearses the complete 0001–0035 migration chain in an in-memory SQLite database. Remote production D1 was separately migrated and inspected on 2026-12-29. Migration workflow [run #32](https://github.com/cold-owl/Nexwork/actions/runs/52522857909) applied the eight pending migrations and verified 192 tables, 228 indexes, 35 triggers, the complete 33/33 ledger, and zero foreign-key violations. The subsequent read-only [inspect run #33](https://github.com/cold-owl/Nexwork/actions/runs/52525854149) confirmed `FULL_SCHEMA_UP_TO_DATE`, 0 pending migrations, 192/192 row-count inspections, and 0 FK violations.
 
 These results prove the remote D1 schema/ledger state at that time. They do not prove the deployed Worker version, Pages build, bindings/secrets, or external integrations are correct; verify those independently.
 
@@ -30,7 +30,7 @@ The workflow supports these modes:
 | `verify` | Historical initial 19-table baseline verification |
 | `verify-v3` | Historical additive 0001–0010 verification |
 | `plan-upgrade` | Read-only contiguous-upgrade preflight |
-| `verify-full` | Read-only full 0001–0034 schema, ledger, append-only and FK verification |
+| `verify-full` | Read-only full 0001–0035 schema, ledger, append-only and FK verification |
 | `verify-seed` | Read-only demo-seed invariant verification |
 | `backup` | Exports remote D1 and uploads a short-lived (3-day) private workflow artifact; does not modify the database |
 | `migrate` | Writes remote D1; requires the migration approval phrase, independent backup/restore confirmation, and (when 0023 is pending) a separate destructive cleanup phrase |
@@ -62,7 +62,7 @@ The workflow requires:
 
 Migration 0023 drops five legacy/conversion tables: `dp_legacy_migration_snapshots`, `dp_legacy_migration_batches`, `credit_ledger_entries`, `gaming_points_ledger`, and `nysor_progression_ledger`. Before allowing it, the script requires its explicit destructive approval and verifies zero rows and zero incoming foreign-key references across all five retired tables. Any failure must stop the operation for manual review.
 
-Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The current CI rehearsal covers migrations 0001–0034. Migrations 0032 and 0033 add distributed sliding-window rate-limit events and account-scoped personalization storage; migration 0034 adds an optional per-version Academy learner profile snapshot. The latest recorded remote production D1 inspection is dated 2026-12-29 and observed 33/33 migrations, before migration 0034 was added. Do not infer that 0034 is applied remotely; run the read-only ledger inspection again before relying on the new column. Continue to keep CI rehearsal, remote D1 state, and deployed Worker runtime state separate.
+Migrations 0022 and 0024–0025 establish/harden the current DP reward ledger and atomic reward outbox. The current CI rehearsal covers migrations 0001–0035. Migrations 0032 and 0033 add distributed sliding-window rate-limit events and account-scoped personalization storage; migration 0034 adds an optional per-version Academy learner profile snapshot; migration 0035 adds NOCTURNE World-only multiplayer server directory, assignment, reservation, and invitation tables (plus nullable `server_id`/`reservation_id` columns on `realtime_ws_tickets`). The latest recorded remote production D1 inspection is dated 2026-12-29 and observed 33/33 migrations, before migrations 0034 and 0035 were added. Do not infer that 0034 or 0035 is applied remotely; run the read-only ledger inspection again before relying on the new schema. Continue to keep CI rehearsal, remote D1 state, and deployed Worker runtime state separate.
 
 ## 5. Backup and restore gate
 

@@ -353,6 +353,9 @@ export default function AcademyPage() {
   const mentorCursorRef = useRef<string | null>(null);
   const mentorHistoryInitializedRef = useRef(false);
   const mutationAbortControllersRef = useRef<Set<AbortController>>(new Set());
+  const saveProfileInFlightRef = useRef(false);
+  const generatePlanInFlightRef = useRef(false);
+  const generatePlanAbortRef = useRef<AbortController | null>(null);
   const sessionControllerRef = useRef<AcademyStudySessionController | null>(null);
   const currentUserId = signedIn && user?.id ? user.id : null;
   const signedInUserIdRef = useRef<string | null>(currentUserId);
@@ -411,6 +414,9 @@ export default function AcademyPage() {
       ctrl.abort();
     }
     mutationAbortControllersRef.current.clear();
+    generatePlanAbortRef.current = null;
+    generatePlanInFlightRef.current = false;
+    saveProfileInFlightRef.current = false;
   }, []);
 
   const syncSelectionParams = useCallback((trackId: string, lessonId: string) => {
@@ -1184,7 +1190,8 @@ export default function AcademyPage() {
   const handleSavePreferences = async (payload: OnboardingProfilePayload): Promise<boolean> => {
     const reqEpoch = accountEpochRef.current;
     const reqUserId = signedInUserIdRef.current;
-    if (!reqUserId) return false;
+    if (!reqUserId || saveProfileInFlightRef.current || generatePlanInFlightRef.current) return false;
+    saveProfileInFlightRef.current = true;
     const { controller, done } = trackMutationAbort();
     setProfileSaveState('saving');
     setProfileSaveMessage(null);
@@ -1230,7 +1237,19 @@ export default function AcademyPage() {
       return false;
     } finally {
       done();
+      if (reqEpoch === accountEpochRef.current) {
+        saveProfileInFlightRef.current = false;
+      }
     }
+  };
+
+  const handleCancelGeneratePlan = (): void => {
+    if (!generatePlanAbortRef.current) return;
+    generatePlanAbortRef.current.abort();
+    generatePlanAbortRef.current = null;
+    generatePlanInFlightRef.current = false;
+    setGenerationState('idle');
+    setGenerationError(null);
   };
 
   const handleGeneratePlan = async (options: {
@@ -1240,8 +1259,10 @@ export default function AcademyPage() {
   }): Promise<void> => {
     const reqEpoch = accountEpochRef.current;
     const reqUserId = signedInUserIdRef.current;
-    if (!reqUserId) return;
+    if (!reqUserId || generatePlanInFlightRef.current || saveProfileInFlightRef.current) return;
+    generatePlanInFlightRef.current = true;
     const { controller, done } = trackMutationAbort();
+    generatePlanAbortRef.current = controller;
     setProfileSaveError(null);
     setGenerationError(null);
     setErrorBanner(null);
@@ -1320,6 +1341,10 @@ export default function AcademyPage() {
       setErrorBanner(classified.message);
     } finally {
       done();
+      if (generatePlanAbortRef.current === controller) {
+        generatePlanAbortRef.current = null;
+        generatePlanInFlightRef.current = false;
+      }
     }
   };
 
@@ -1810,6 +1835,7 @@ export default function AcademyPage() {
               generationError={generationError}
               onSavePreferences={handleSavePreferences}
               onGeneratePlan={handleGeneratePlan}
+              onCancelGenerate={handleCancelGeneratePlan}
             />
           </Suspense>
 

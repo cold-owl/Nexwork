@@ -77,6 +77,63 @@ test('classifyAcademyApiError distinguishes 401, 403 permission vs CSRF/CORS/ori
   assert.equal(isAbortError(new Error('Other')), false);
 });
 
+test('classifyAcademyApiError distinguishes proxy, Worker CSRF, HMAC verification, auth, and AI config errors with request IDs', () => {
+  const pagesRejected = classifyAcademyApiError({
+    status: 403,
+    code: 'CROSS_ORIGIN_REQUEST_BLOCKED',
+    layer: 'pages_proxy',
+    requestId: 'req-pages-001',
+    message: 'Cross-origin request blocked.',
+    remediation: 'Reload the page and submit the request from the same Draftwork origin.',
+  });
+  assert.equal(pagesRejected.kind, 'security_config');
+  assert.equal(pagesRejected.layer, 'pages_proxy');
+  assert.match(pagesRejected.message, /Pages proxy/i);
+  assert.match(pagesRejected.message, /req-pages-001/);
+
+  const workerRejected = classifyAcademyApiError({
+    status: 403,
+    code: 'WORKER_ORIGIN_CONFIG_MISSING',
+    layer: 'worker_csrf',
+    requestId: 'req-worker-002',
+    message: 'Cross-origin request blocked.',
+    remediation: 'Configure APP_PUBLIC_URL and ALLOWED_ORIGINS in the Worker environment settings.',
+  });
+  assert.equal(workerRejected.kind, 'security_config');
+  assert.equal(workerRejected.layer, 'worker_csrf');
+  assert.match(workerRejected.message, /Worker CSRF\/origin check/i);
+  assert.match(workerRejected.message, /APP_PUBLIC_URL/);
+  assert.match(workerRejected.message, /req-worker-002/);
+
+  const proxyHmacMissing = classifyAcademyApiError({
+    status: 503,
+    code: 'PROXY_IP_VERIFICATION_UNAVAILABLE',
+    diagnosticCode: 'proxy_signature_invalid',
+    layer: 'worker_proxy_verification',
+    requestId: 'req-hmac-003',
+    message: 'The Pages proxy signature could not be verified.',
+    remediation: 'Ensure PROXY_IP_HMAC_SECRET matches in both Cloudflare runtimes.',
+  });
+  assert.equal(proxyHmacMissing.kind, 'security_config');
+  assert.equal(proxyHmacMissing.viewState, 'unavailable');
+  assert.match(proxyHmacMissing.message, /Worker proxy verification/i);
+  assert.match(proxyHmacMissing.message, /PROXY_IP_HMAC_SECRET/);
+  assert.match(proxyHmacMissing.message, /req-hmac-003/);
+
+  const aiUnconfigured = classifyAcademyApiError({
+    status: 503,
+    code: 'ai_not_configured',
+    layer: 'academy_ai',
+    requestId: 'req-ai-004',
+    message: 'No AI provider is selected.',
+  });
+  assert.equal(aiUnconfigured.kind, 'provider_error');
+  assert.equal(aiUnconfigured.viewState, 'provider_error');
+  assert.match(aiUnconfigured.message, /AI provider not configured/i);
+  assert.doesNotMatch(aiUnconfigured.message, /cross[- ]origin/i);
+  assert.match(aiUnconfigured.message, /req-ai-004/);
+});
+
 test('buildAcademyDraftKeys and getLabContextKey strictly isolate drafts per user and never use legacy unscoped keys', () => {
   const userA = buildAcademyDraftKeys('user-a', 'lesson-01');
   const userB = buildAcademyDraftKeys('user-b', 'lesson-01');

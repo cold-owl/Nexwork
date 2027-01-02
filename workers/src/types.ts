@@ -38,8 +38,9 @@ export interface Env {
   YOUTUBE_API_KEY?: string;
   // Optional Cloudflare R2 binding (unconfigured in current phase)
   R2_BUCKET?: unknown;
-  // Optional Cloudflare Durable Object binding for production WebSocket realtime
+  // Optional Cloudflare Durable Object bindings for production WebSocket realtime & World server directory
   REALTIME_DO?: DurableObjectNamespaceLike;
+  WORLD_DIRECTORY_DO?: DurableObjectNamespaceLike;
   REALTIME_ENABLED?: string;
 }
 

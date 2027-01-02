@@ -10,7 +10,7 @@
 - **Migrations directory:** `database/migrations/`
 - **Preview fallback:** Express API in `server.ts` and supporting `server/` stores; this is not the production Worker runtime.
 
-The repository currently contains migrations `0001`–`0034` (34 ordered migrations): `0031` (realtime single-use WebSocket tickets), `0032` (exact distributed sliding-window rate-limit events), `0033` (account-scoped user personalization), and `0034` (optional per-version Academy learner profile snapshots). CI rehearses the full migration sequence against SQLite; its reported table/index/trigger totals should be treated as generated verification output rather than hardcoded expectations. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
+The repository currently contains migrations `0001`–`0035` (35 ordered migrations): `0031` (realtime single-use WebSocket tickets), `0032` (exact distributed sliding-window rate-limit events), `0033` (account-scoped user personalization), `0034` (optional per-version Academy learner profile snapshots), and `0035` (NOCTURNE World-only 25-player multiplayer server directory, assignments, reservations, and expiring invitations). CI rehearses the full migration sequence against SQLite; its reported table/index/trigger totals should be treated as generated verification output rather than hardcoded expectations. The production Worker routes live in `workers/src/academy.ts` and are dispatched from `workers/src/index.ts`. Their presence in Git does **not** establish which migrations are applied to remote D1. Confirm the remote migration ledger and schema with read-only checks before making any production decision.
 
 > **Safety:** Do not run remote migrations, remote seed commands, or deployments unless the user has explicitly approved that exact operation. The separate D1 provisioning guide describes the gates. Migration `0023_remove_legacy_currencies.sql` is destructive and requires its own additional approval.
 
@@ -65,15 +65,23 @@ The Worker source contains GitHub OAuth handling with the canonical callback pat
 
 R2, KV and Durable Objects are not assumed to be configured merely because code or documentation mentions them. Verify `wrangler.toml` and the Cloudflare dashboard before relying on any binding.
 
-The root `wrangler.toml` intentionally omits dashboard-managed values and enables `keep_vars = true`; configure `ALLOWED_ORIGINS` and `APP_PUBLIC_URL` in the target Worker environment as described above. Optional email variables may remain unset until an email provider is selected. The Pages same-origin proxy (`functions/api/[[path]].ts`) enforces `Cache-Control: no-store` on private and readiness prefixes including `/api/realtime/`, `/api/economy/`, `/api/ai/`, `/api/hiring/`, `/api/freelance/`, `/api/disputes`, `/api/attribution-disputes`, `/api/email/`, `/api/health`, and `/api/notices/active`.
+The root `wrangler.toml` intentionally omits dashboard-managed values and enables `keep_vars = true`; configure `ALLOWED_ORIGINS` and `APP_PUBLIC_URL` in the target Worker environment as described above. Optional email variables may remain unset until an email provider is selected. The Pages same-origin proxy (`functions/api/[[path]].ts`) enforces `Cache-Control: no-store` on private and readiness prefixes including `/api/realtime/`, `/api/world/`, `/api/economy/`, `/api/ai/`, `/api/hiring/`, `/api/freelance/`, `/api/disputes`, `/api/attribution-disputes`, `/api/email/`, `/api/health`, and `/api/notices/active`.
 
-### Enabling Durable Objects Realtime (currently disabled)
+### NOCTURNE World Multiplayer Servers & Durable Objects
 
-By default `REALTIME_ENABLED = "false"` and the `REALTIME_DO` binding / `[[migrations]]` block are commented out in `wrangler.toml`. Enabling production realtime requires separate approval and:
-1. Applying `0031_realtime_tickets.sql` to D1 (creating `realtime_ws_tickets`).
-2. Uncommenting the `REALTIME_DO` Durable Object binding (`NocturneRealtimeHubDO`) and its `[[migrations]]` tag `v1`.
-3. Setting `REALTIME_ENABLED = "true"` and verifying `ALLOWED_ORIGINS`.
-4. Verifying `POST /api/realtime/ticket` returns a short-lived single-use ticket and never passes session bearer tokens in query strings.
+`wrangler.toml` now defines the two Durable Object bindings and migration tag `v1`:
+- `REALTIME_DO` (`NocturneRealtimeHubDO`):
+  - `nocturne:global` continues to power Work, Workrooms, Projects, Tasks, Discussions, Academy, and workspace notifications with **no** 25-player cap and **no** server splitting.
+  - `world:<serverId>` isolates each NOCTURNE World server instance with its own complete city copy, presence, movement sync, room chat, and strict synchronous **25 unique authenticated players** limit (`MAX_WORLD_SERVER_PLAYERS = 25`, max 5 tabs per user).
+- `WORLD_DIRECTORY_DO` (`NocturneWorldDirectoryDO`):
+  - Serializes server creation and auto-scaling, keeps default `world-01` warm, limits empty public servers (`MAX_EMPTY_PUBLIC_SERVERS = 2`), expires idle empty non-default servers via `alarm()`, and reconciles live DO counts back to D1.
+- Existing `network_connections` (`status = 'accepted'`) and `network_blocks` are reused for Friends, Join Friend, and single-use expiring World invitations (`300s`). Transient player positions are **never** stored in D1.
+
+> **Deployment status:** Activating these bindings in `wrangler.toml` does **not** deploy them automatically. Before relying on live multiplayer in production Cloudflare:
+> 1. Back up remote D1 and apply pending migrations `0031`–`0035` via the gated D1 provisioning workflow.
+> 2. Verify `ALLOWED_ORIGINS`, `APP_PUBLIC_URL`, and `PROXY_IP_HMAC_SECRET` are configured in Cloudflare.
+> 3. Run `wrangler deploy` to publish the Worker and register `NocturneRealtimeHubDO` and `NocturneWorldDirectoryDO`.
+> 4. Smoke-check `GET /api/realtime/status` (`available: true`, `worldMultiplayer.enabled: true`), `GET /api/world/servers` (`world-01`), and `POST /api/realtime/ticket` (returns a short-lived single-use ticket with no session tokens in URLs).
 
 Real-money payment processing, payouts, and escrow/custody must remain disabled until a provider and operating model are explicitly selected, configured, legally reviewed, and tested. No payment operation may silently create DP or PR.
 

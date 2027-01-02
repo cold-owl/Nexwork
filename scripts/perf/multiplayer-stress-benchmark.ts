@@ -343,11 +343,187 @@ async function runScenario(userCount: number): Promise<void> {
   sqlite.close();
 }
 
+async function runWorldServerScenario(serverCount: number, playersPerServer = 25): Promise<void> {
+  let d1Queries = 0;
+  let nowMs = Date.now();
+  const { sqlite, d1 } = createBenchDb(() => {
+    d1Queries += 1;
+  });
+
+  const servers: Array<{
+    serverId: string;
+    hub: NocturneRealtimeHubDO;
+    state: BenchDoState;
+    sockets: BenchWebSocket[];
+  }> = [];
+
+  for (let s = 0; s < serverCount; s += 1) {
+    const serverId = `world-${String(s + 1).padStart(2, '0')}`;
+    const state = new BenchDoState();
+    const sockets: BenchWebSocket[] = [];
+    const env: Env = {
+      DB: d1,
+      APP_NAME: 'Draftwork',
+      ENVIRONMENT: 'test',
+      ALLOWED_ORIGINS: 'http://localhost:3000',
+      SESSION_TRANSPORT: 'dual',
+      REALTIME_ENABLED: 'true',
+    };
+    const hub = new NocturneRealtimeHubDO(state, env, {
+      now: () => nowMs,
+      createWebSocketPair: () => {
+        const client = new BenchWebSocket();
+        const server = new BenchWebSocket();
+        sockets.push(server);
+        return { client, server };
+      },
+      createUpgradeResponse: () => new Response(null, { status: 200 }),
+    });
+    servers.push({ serverId, hub, state, sockets });
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  sqlite.exec('BEGIN');
+  for (let s = 0; s < serverCount; s += 1) {
+    for (let i = 0; i < playersPerServer; i += 1) {
+      const id = `wu-${s}-${i}`;
+      sqlite
+        .prepare(
+          `INSERT INTO users (id, username, email, display_name, platform_role, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'user', ?, ?)`,
+        )
+        .run(id, `wplayer_${s}_${i}`, `${id}@example.com`, `WPlayer ${s}-${i}`, nowIso, nowIso);
+      sqlite
+        .prepare(
+          `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
+           VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(`ws-${s}-${i}`, id, `whash-${s}-${i}`, new Date(nowMs + 3_600_000).toISOString(), nowIso);
+    }
+  }
+  sqlite.exec('COMMIT');
+
+  // Connect all players to their isolated World server DOs
+  for (let s = 0; s < serverCount; s += 1) {
+    const srv = servers[s]!;
+    for (let i = 0; i < playersPerServer; i += 1) {
+      const id = `wu-${s}-${i}`;
+      await srv.hub.fetch(
+        new Request('https://realtime.internal/internal/connect', {
+          headers: {
+            'x-rt-user-id': id,
+            'x-rt-username': `wplayer_${s}_${i}`,
+            'x-rt-display-name': `WPlayer ${s}-${i}`,
+            'x-rt-platform-role': 'user',
+            'x-rt-session-hash': `whash-${s}-${i}`,
+            'x-rt-server-id': srv.serverId,
+            'x-rt-max-players': '25',
+          },
+        }),
+      );
+      const ws = srv.sockets[i]!;
+      const att = ws.deserializeAttachment() as { participant: RemoteParticipant };
+      att.participant.districtId = 'central-nexus';
+      att.participant.roomId = 'plaza:central-nexus';
+      att.participant.roomScope = 'public:central-nexus';
+      att.participant.x = (i % 5) * 3;
+      att.participant.z = Math.floor(i / 5) * 3;
+      att.participant.updatedAt = nowMs;
+      ws.serializeAttachment(att);
+    }
+  }
+
+  for (const srv of servers) {
+    for (const ws of srv.sockets) ws.resetCounters();
+  }
+  d1Queries = 0;
+  const cpuSamplesMs: number[] = [];
+  const ticks = 4;
+
+  for (let tick = 0; tick < ticks; tick += 1) {
+    nowMs += 100;
+    for (const srv of servers) {
+      for (let i = 0; i < playersPerServer; i += 1) {
+        const ws = srv.sockets[i]!;
+        const att = ws.deserializeAttachment() as { participant: RemoteParticipant };
+        const msg = JSON.stringify({
+          type: 'presence:move',
+          x: att.participant.x + 0.5,
+          y: 0,
+          z: att.participant.z + 0.25,
+          yaw: tick * 0.2,
+          districtId: 'central-nexus',
+          roomId: 'plaza:central-nexus',
+        });
+        const t0 = performance.now();
+        await srv.hub.webSocketMessage(ws, msg);
+        cpuSamplesMs.push(performance.now() - t0);
+      }
+      // Concurrent chat + presence update during movement
+      if (tick === 1) {
+        const t0 = performance.now();
+        await srv.hub.webSocketMessage(
+          srv.sockets[0]!,
+          JSON.stringify({ type: 'room:chat', roomScope: 'public:central-nexus', text: 'Meet at Nexus plaza!' }),
+        );
+        await srv.hub.webSocketMessage(
+          srv.sockets[1]!,
+          JSON.stringify({ type: 'presence:status', availability: 'focusing', statusMessage: 'Testing server' }),
+        );
+        cpuSamplesMs.push(performance.now() - t0);
+      }
+    }
+  }
+
+  // Test disconnect + slot consistency + server switch between server 0 and server 1
+  let slotConsistencyOk = true;
+  if (serverCount >= 2) {
+    const s0 = servers[0]!;
+    const s1 = servers[1]!;
+    await s0.hub.fetch(
+      new Request('https://realtime.internal/internal/evict-user', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ userId: 'wu-0-0', reason: 'switch' }),
+      }),
+    );
+    const st0 = (await (await s0.hub.fetch(new Request('https://realtime.internal/internal/status'))).json()) as {
+      uniquePlayerCount: number;
+    };
+    const st1 = (await (await s1.hub.fetch(new Request('https://realtime.internal/internal/status'))).json()) as {
+      uniquePlayerCount: number;
+    };
+    slotConsistencyOk = st0.uniquePlayerCount === playersPerServer - 1 && st1.uniquePlayerCount === playersPerServer;
+  }
+
+  const totalDelivered = servers.reduce((acc, s) => acc + s.sockets.reduce((a, w) => a + w.sentCount, 0), 0);
+  const totalBytes = servers.reduce((acc, s) => acc + s.sockets.reduce((a, w) => a + w.sentBytes, 0), 0);
+  const heapMb = (process.memoryUsage().heapUsed / (1024 * 1024)).toFixed(1);
+
+  console.log(
+    [
+      `world=${serverCount}x${playersPerServer}`,
+      `d1Queries=${String(d1Queries).padStart(3)}`,
+      `cpuP50=${percentile(cpuSamplesMs, 0.5).toFixed(3)}ms`,
+      `cpuP95=${percentile(cpuSamplesMs, 0.95).toFixed(3)}ms`,
+      `delivered=${String(totalDelivered).padStart(6)}`,
+      `bytes=${(totalBytes / 1024).toFixed(1)}KB`,
+      `slotsConsistent=${slotConsistencyOk}`,
+      `heap=${heapMb}MB`,
+    ].join(' | '),
+  );
+  sqlite.close();
+}
+
 async function main(): Promise<void> {
-  console.log('=== Nocturne Multiplayer Stress Benchmark (REALTIME_ENABLED remains gated) ===');
+  console.log('=== Nocturne Multiplayer Stress Benchmark (Simulated in-memory — NOT live Cloudflare load test) ===');
+  console.log('--- Global Hub Scenarios (uncapped Work/Projects/Academy hub) ---');
   for (const n of [10, 50, 100, 250, 500]) {
     await runScenario(n);
   }
+  console.log('--- Isolated NOCTURNE World Server Scenarios (25-player cap per server) ---');
+  await runWorldServerScenario(1, 25);
+  await runWorldServerScenario(2, 25);
 }
 
 void main();

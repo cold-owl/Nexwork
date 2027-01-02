@@ -26,6 +26,11 @@ import {
   type RealtimeTicketResponse,
   type WorkspaceRealtimeEvent,
 } from '../../src/lib/nocturneRealtime.ts';
+import {
+  MAX_WORLD_SERVER_PLAYERS,
+  isValidWorldServerId,
+  worldServerDoName,
+} from '../../src/lib/worldServerDirectory.ts';
 import { bytesToBase64Url, sha256Hex } from './crypto.ts';
 import { jsonResponse, parseAllowedOrigins } from './http.ts';
 import { checkDistributedRateLimit } from './rateLimit.ts';
@@ -37,7 +42,9 @@ export function isRealtimeConfigured(env: Pick<Env, 'REALTIME_DO' | 'REALTIME_EN
   return Boolean(env.REALTIME_DO && env.REALTIME_ENABLED === 'true');
 }
 
-export function getRealtimeStatus(env: Pick<Env, 'REALTIME_DO' | 'REALTIME_ENABLED'>): RealtimeStatusResponse {
+export function getRealtimeStatus(
+  env: Pick<Env, 'REALTIME_DO' | 'REALTIME_ENABLED' | 'WORLD_DIRECTORY_DO'>,
+): RealtimeStatusResponse {
   if (isRealtimeConfigured(env)) {
     return {
       available: true,
@@ -45,6 +52,11 @@ export function getRealtimeStatus(env: Pick<Env, 'REALTIME_DO' | 'REALTIME_ENABL
       transport: 'cloudflare-durable-objects',
       wsPath: NOCTURNE_WS_PATH,
       ticketEndpoint: REALTIME_TICKET_ENDPOINT,
+      worldMultiplayer: {
+        enabled: true,
+        maxPlayersPerServer: MAX_WORLD_SERVER_PLAYERS,
+        directoryConfigured: Boolean(env.WORLD_DIRECTORY_DO),
+      },
     };
   }
   return {
@@ -54,6 +66,11 @@ export function getRealtimeStatus(env: Pick<Env, 'REALTIME_DO' | 'REALTIME_ENABL
     wsPath: NOCTURNE_WS_PATH,
     ticketEndpoint: REALTIME_TICKET_ENDPOINT,
     reason: 'Cloudflare Durable Object realtime binding is not enabled in this deployment.',
+    worldMultiplayer: {
+      enabled: false,
+      maxPlayersPerServer: MAX_WORLD_SERVER_PLAYERS,
+      directoryConfigured: Boolean(env.WORLD_DIRECTORY_DO),
+    },
   };
 }
 
@@ -78,10 +95,35 @@ function generateWsTicket(): string {
   return bytesToBase64Url(bytes);
 }
 
-function getHubStub(env: Env) {
+function getHubStub(env: Env, serverId?: string | null) {
   if (!env.REALTIME_DO) return null;
-  const id = env.REALTIME_DO.idFromName(GLOBAL_REALTIME_DO_NAME);
+  const doName = serverId ? worldServerDoName(serverId) : GLOBAL_REALTIME_DO_NAME;
+  const id = env.REALTIME_DO.idFromName(doName);
   return env.REALTIME_DO.get(id);
+}
+
+async function collectUserWorldServerIds(env: Env, userId?: string): Promise<string[]> {
+  if (!userId) return [];
+  const serverIds = new Set<string>();
+  try {
+    const assigned = await env.DB
+      .prepare('SELECT server_id FROM world_server_assignments WHERE user_id = ?')
+      .bind(userId)
+      .all<{ server_id: string }>();
+    for (const r of assigned.results) {
+      if (isValidWorldServerId(r.server_id)) serverIds.add(r.server_id);
+    }
+    const reserved = await env.DB
+      .prepare("SELECT server_id FROM world_server_reservations WHERE user_id = ? AND status = 'reserved'")
+      .bind(userId)
+      .all<{ server_id: string }>();
+    for (const r of reserved.results) {
+      if (isValidWorldServerId(r.server_id)) serverIds.add(r.server_id);
+    }
+  } catch {
+    // Table may not exist in older migration rehearsal fixtures
+  }
+  return Array.from(serverIds);
 }
 
 export async function handleRealtimeHttpRoute(
@@ -191,20 +233,112 @@ export async function handleRealtimeHttpRoute(
       );
     }
 
+    const body = (await request.json().catch(() => null)) as {
+      serverId?: string | null;
+      reservationId?: string | null;
+    } | null;
+
+    let serverId: string | null = null;
+    let reservationId: string | null = null;
+
+    if (body && typeof body.serverId === 'string' && body.serverId.trim()) {
+      const candidateServerId = body.serverId.trim();
+      if (!isValidWorldServerId(candidateServerId)) {
+        return jsonResponse(
+          { error: 'Invalid World server identifier.', code: 'INVALID_SERVER_ID' },
+          400,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+      const serverRow = await env.DB
+        .prepare('SELECT server_id, is_private, owner_user_id, status FROM world_servers WHERE server_id = ? LIMIT 1')
+        .bind(candidateServerId)
+        .first<{ server_id: string; is_private: number; owner_user_id: string | null; status: string }>();
+      if (!serverRow || serverRow.status !== 'active') {
+        return jsonResponse(
+          { error: 'World server not found.', code: 'SERVER_NOT_FOUND' },
+          404,
+          request,
+          env,
+          { noStore: true },
+        );
+      }
+      if (serverRow.is_private && serverRow.owner_user_id !== auth.user.id) {
+        const nowIsoCheck = new Date(nowMs).toISOString();
+        const allowedInvite = await env.DB
+          .prepare(
+            `SELECT 1 AS ok FROM world_server_invitations
+             WHERE server_id = ? AND to_user_id = ? AND (status = 'accepted' OR (status = 'pending' AND expires_at > ?))
+             LIMIT 1`,
+          )
+          .bind(candidateServerId, auth.user.id, nowIsoCheck)
+          .first<{ ok: number }>();
+        const allowedAssignment = await env.DB
+          .prepare('SELECT 1 AS ok FROM world_server_assignments WHERE server_id = ? AND user_id = ? LIMIT 1')
+          .bind(candidateServerId, auth.user.id)
+          .first<{ ok: number }>();
+        if (!allowedInvite && !allowedAssignment) {
+          return jsonResponse(
+            { error: 'You do not have permission to join this private World server.', code: 'SERVER_FORBIDDEN' },
+            403,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
+      }
+      serverId = candidateServerId;
+
+      if (typeof body.reservationId === 'string' && body.reservationId.trim()) {
+        const candidateRes = body.reservationId.trim();
+        const resRow = await env.DB
+          .prepare(
+            `SELECT reservation_id FROM world_server_reservations
+             WHERE reservation_id = ? AND user_id = ? AND server_id = ? AND status = 'reserved' AND expires_at > ?
+             LIMIT 1`,
+          )
+          .bind(candidateRes, auth.user.id, serverId, new Date(nowMs).toISOString())
+          .first<{ reservation_id: string }>();
+        if (!resRow) {
+          return jsonResponse(
+            { error: 'Server slot reservation is invalid or expired.', code: 'RESERVATION_INVALID' },
+            409,
+            request,
+            env,
+            { noStore: true },
+          );
+        }
+        reservationId = candidateRes;
+      }
+    }
+
     const ticket = generateWsTicket();
     const ticketHash = await sha256Hex(ticket);
     const sessionTokenHash = await sha256Hex(sessionToken);
     const createdAt = new Date(nowMs).toISOString();
     const expiresAt = new Date(nowMs + REALTIME_TICKET_TTL_SECONDS * 1000).toISOString();
 
-    await env.DB
-      .prepare(
-        `INSERT INTO realtime_ws_tickets
-           (ticket_hash, user_id, session_token_hash, origin, expires_at, consumed_at, created_at)
-         VALUES (?, ?, ?, ?, ?, NULL, ?)`,
-      )
-      .bind(ticketHash, auth.user.id, sessionTokenHash, matchedOrigin, expiresAt, createdAt)
-      .run();
+    if (serverId) {
+      await env.DB
+        .prepare(
+          `INSERT INTO realtime_ws_tickets
+             (ticket_hash, user_id, session_token_hash, origin, expires_at, consumed_at, created_at, server_id, reservation_id)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        )
+        .bind(ticketHash, auth.user.id, sessionTokenHash, matchedOrigin, expiresAt, createdAt, serverId, reservationId)
+        .run();
+    } else {
+      await env.DB
+        .prepare(
+          `INSERT INTO realtime_ws_tickets
+             (ticket_hash, user_id, session_token_hash, origin, expires_at, consumed_at, created_at)
+           VALUES (?, ?, ?, ?, ?, NULL, ?)`,
+        )
+        .bind(ticketHash, auth.user.id, sessionTokenHash, matchedOrigin, expiresAt, createdAt)
+        .run();
+    }
 
     // Opportunistic bounded cleanup of expired tickets
     await env.DB
@@ -221,6 +355,7 @@ export async function handleRealtimeHttpRoute(
       wsPath: NOCTURNE_WS_PATH,
       wsUrl: wsUrl.toString(),
       mode: 'durable-objects',
+      ...(serverId ? { serverId, reservationId } : {}),
     };
     return jsonResponse(payload, 201, request, env, { noStore: true });
   }
@@ -305,7 +440,9 @@ export async function handleRealtimeWebSocketUpgrade(request: Request, env: Env)
 
   const row = await env.DB
     .prepare(
-      `SELECT t.user_id, t.session_token_hash, u.username, u.display_name, u.platform_role, u.deactivated_at, s.expires_at AS session_expires_at
+      `SELECT t.user_id, t.session_token_hash, t.server_id, t.reservation_id,
+              u.username, u.display_name, u.platform_role, u.deactivated_at,
+              s.expires_at AS session_expires_at
        FROM realtime_ws_tickets t
        JOIN users u ON u.id = t.user_id
        LEFT JOIN sessions s ON s.token_hash = t.session_token_hash AND s.user_id = t.user_id
@@ -316,6 +453,8 @@ export async function handleRealtimeWebSocketUpgrade(request: Request, env: Env)
     .first<{
       user_id: string;
       session_token_hash: string;
+      server_id: string | null;
+      reservation_id: string | null;
       username: string;
       display_name: string;
       platform_role: 'user' | 'moderator' | 'admin';
@@ -327,7 +466,8 @@ export async function handleRealtimeWebSocketUpgrade(request: Request, env: Env)
     return jsonResponse({ error: 'Associated session is no longer active.' }, 401, request, env, { noStore: true });
   }
 
-  const stub = getHubStub(env);
+  const targetServerId = row.server_id && isValidWorldServerId(row.server_id) ? row.server_id : null;
+  const stub = getHubStub(env, targetServerId);
   if (!stub) {
     return jsonResponse({ error: 'Realtime Durable Object unavailable.' }, 503, request, env, { noStore: true });
   }
@@ -340,11 +480,28 @@ export async function handleRealtimeWebSocketUpgrade(request: Request, env: Env)
   forwardHeaders.set('x-rt-display-name', row.display_name);
   forwardHeaders.set('x-rt-platform-role', row.platform_role);
   forwardHeaders.set('x-rt-session-hash', row.session_token_hash);
+  if (targetServerId) {
+    forwardHeaders.set('x-rt-server-id', targetServerId);
+    forwardHeaders.set('x-rt-max-players', String(MAX_WORLD_SERVER_PLAYERS));
+    if (row.reservation_id) {
+      forwardHeaders.set('x-rt-reservation-id', row.reservation_id);
+    }
+  }
 
-  return stub.fetch('https://realtime.internal/internal/connect', {
+  const upgradeRes = await stub.fetch('https://realtime.internal/internal/connect', {
     method: 'GET',
     headers: forwardHeaders,
   });
+
+  if (upgradeRes.status === 101 && targetServerId && row.reservation_id) {
+    await env.DB
+      .prepare("UPDATE world_server_reservations SET status = 'consumed', updated_at = ? WHERE reservation_id = ?")
+      .bind(nowIso, row.reservation_id)
+      .run()
+      .catch(() => {});
+  }
+
+  return upgradeRes;
 }
 
 export async function notifyRealtimeProjectEvent(
@@ -374,16 +531,35 @@ export async function notifyRealtimeProjectEvent(
 
 export async function notifyRealtimeSessionRevoked(env: Env, token: string | undefined): Promise<void> {
   if (!token || !isRealtimeConfigured(env)) return;
-  const stub = getHubStub(env);
-  if (!stub) return;
   const sessionTokenHash = await sha256Hex(token);
-  await stub
-    .fetch('https://realtime.internal/internal/revoke-session', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ sessionTokenHash }),
-    })
-    .catch(() => {});
+  const targets = [getHubStub(env)];
+
+  try {
+    const sessionRow = await env.DB
+      .prepare('SELECT user_id FROM sessions WHERE token_hash = ? LIMIT 1')
+      .bind(sessionTokenHash)
+      .first<{ user_id: string }>();
+    const serverIds = await collectUserWorldServerIds(env, sessionRow?.user_id);
+    for (const sid of serverIds) {
+      targets.push(getHubStub(env, sid));
+    }
+  } catch {
+    // Best-effort fan-out
+  }
+
+  await Promise.all(
+    targets
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+      .map((stub) =>
+        stub
+          .fetch('https://realtime.internal/internal/revoke-session', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ sessionTokenHash }),
+          })
+          .catch(() => {}),
+      ),
+  );
 }
 
 export async function notifyRealtimeUserRevoked(
@@ -392,16 +568,25 @@ export async function notifyRealtimeUserRevoked(
   keepToken?: string,
 ): Promise<void> {
   if (!isRealtimeConfigured(env)) return;
-  const stub = getHubStub(env);
-  if (!stub) return;
   const keepSessionHash = keepToken ? await sha256Hex(keepToken) : undefined;
-  await stub
-    .fetch('https://realtime.internal/internal/revoke-user', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ userId, keepSessionHash }),
-    })
-    .catch(() => {});
+  const targets = [getHubStub(env)];
+  const serverIds = await collectUserWorldServerIds(env, userId);
+  for (const sid of serverIds) {
+    targets.push(getHubStub(env, sid));
+  }
+  await Promise.all(
+    targets
+      .filter((s): s is NonNullable<typeof s> => Boolean(s))
+      .map((stub) =>
+        stub
+          .fetch('https://realtime.internal/internal/revoke-user', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ userId, keepSessionHash }),
+          })
+          .catch(() => {}),
+      ),
+  );
 }
 
 export async function notifyRealtimeMembershipChanged(

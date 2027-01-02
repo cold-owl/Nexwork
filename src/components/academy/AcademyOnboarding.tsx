@@ -45,6 +45,7 @@ interface AcademyOnboardingProps {
     profilePayload: OnboardingProfilePayload;
     focus: string;
   }) => Promise<void>;
+  onCancelGenerate?: () => void;
 }
 
 function parseList(value: string): string[] {
@@ -78,6 +79,7 @@ export function AcademyOnboarding({
   generationError,
   onSavePreferences,
   onGeneratePlan,
+  onCancelGenerate,
 }: AcademyOnboardingProps) {
   // Defense-in-depth: never display a profile belonging to another user ID.
   const safeProfile = useMemo(() => {
@@ -288,11 +290,29 @@ export function AcademyOnboarding({
       )}
 
       {(generationState === 'saving_profile' || generationState === 'generating_plan') && (
-        <p role="status" aria-live="polite" className="border-l-[3px] border-accent bg-accent-soft/50 px-3 py-2 text-[11.5px] font-medium text-ink">
-          {generationState === 'saving_profile'
-            ? 'Step 1 of 2: Saving your learner preferences…'
-            : `Step 2 of 2: Designing your AI curriculum…${activePlan ? ` Your active plan (v${activePlan.version}) stays active until generation succeeds.` : ''}`}
-        </p>
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="academy-generation-status"
+          data-generation-state={generationState}
+          className="flex flex-wrap items-center justify-between gap-2 border-l-[3px] border-accent bg-accent-soft/50 px-3 py-2 text-[11.5px] font-medium text-ink"
+        >
+          <span>
+            {generationState === 'saving_profile'
+              ? 'Step 1 of 2: Saving your learner preferences…'
+              : `Step 2 of 2: Designing your AI curriculum…${activePlan ? ` Your active plan (v${activePlan.version}) stays active until generation succeeds.` : ''}`}
+          </span>
+          {onCancelGenerate && (
+            <button
+              type="button"
+              data-testid="academy-cancel-generation"
+              onClick={onCancelGenerate}
+              className="border-b border-ink-muted text-[11px] font-bold uppercase tracking-wider text-ink-secondary hover:text-ink cursor-pointer"
+            >
+              Cancel
+            </button>
+          )}
+        </div>
       )}
 
       {generationState === 'failed' && generationError && (
@@ -321,6 +341,7 @@ export function AcademyOnboarding({
       <div className="flex flex-wrap items-center gap-3 pt-1">
         <button
           type="button"
+          data-testid="academy-save-profile-button"
           onClick={() => void handleSaveOnly()}
           disabled={!signedIn || busy || (Boolean(safeProfile) && !isDirty)}
           className="min-h-[42px] px-4 rounded border border-[var(--sketch-outline)]/45 hover:border-accent text-xs font-bold text-ink disabled:opacity-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
@@ -334,6 +355,7 @@ export function AcademyOnboarding({
 
         <button
           type="button"
+          data-testid="academy-generate-button"
           onClick={() => void handleGenerate()}
           disabled={!signedIn || busy}
           className="min-h-[42px] px-5 rounded bg-accent-solid hover:bg-accent-solid-hover text-xs font-bold text-white disabled:opacity-50 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"

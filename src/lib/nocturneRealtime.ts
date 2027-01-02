@@ -131,6 +131,11 @@ export interface RealtimeStatusResponse {
   wsPath: string;
   ticketEndpoint: string;
   reason?: string;
+  worldMultiplayer?: {
+    enabled: boolean;
+    maxPlayersPerServer: number;
+    directoryConfigured: boolean;
+  };
 }
 
 export interface RealtimeTicketResponse {
@@ -140,6 +145,9 @@ export interface RealtimeTicketResponse {
   /** Absolute WS/WSS URL for split frontend/API deployments; preview may omit it. */
   wsUrl?: string;
   mode: 'durable-objects' | 'preview-memory';
+  /** World server instance ID when ticket is bound to a 25-player NOCTURNE World server; null/omitted for Work/global hub. */
+  serverId?: string | null;
+  reservationId?: string | null;
 }
 
 export interface RemoteParticipant {
@@ -169,6 +177,8 @@ export interface RemoteParticipant {
   vehicleSpeedMps?: number;
   /** Optional World session flag (`false` when signed-in user exited 3D World). */
   inWorld?: boolean;
+  /** Optional NOCTURNE World server instance identity (`null`/omitted on Work/global hub). */
+  serverId?: string | null;
   updatedAt: number;
 }
 
@@ -223,6 +233,8 @@ export interface RoomInviteEvent {
   roomScope: string;
   roomLabel: string;
   route: string;
+  serverId?: string | null;
+  serverName?: string | null;
   at: string;
 }
 
@@ -286,6 +298,8 @@ export type ServerRealtimeMessage =
       type: 'presence:snapshot';
       selfUserId: string;
       participants: RemoteParticipant[];
+      serverId?: string | null;
+      maxPlayers?: number | null;
       serverTime?: number;
     }
   | {

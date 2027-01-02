@@ -77,13 +77,14 @@ import {
   type ParticipantProfileEntry,
   type SocialDiscoveryFilter,
 } from '../../lib/socialDiscovery';
+import { WorldServersTab } from './WorldServersTab';
 
 interface NocturneCollaborationPanelProps {
   open: boolean;
   onClose: () => void;
   roomLabel: string;
   currentRoute: string;
-  initialTab?: 'room' | 'people' | 'me';
+  initialTab?: 'room' | 'people' | 'servers' | 'me';
   initialPrefill?: string | null;
   initialSelectedUserId?: string | null;
   initialSelectedUsername?: string | null;
@@ -100,7 +101,7 @@ const AVAILABILITY_DOT: Record<PresenceAvailability, string> = {
 
 const PROFILE_CACHE_TTL_MS = 5 * 60 * 1000;
 const PARTICIPANT_POSITION_UI_INTERVAL_MS = 250;
-const MAIN_TABS: readonly ('room' | 'people' | 'me')[] = ['room', 'people', 'me'];
+const MAIN_TABS: readonly ('room' | 'people' | 'servers' | 'me')[] = ['room', 'people', 'servers', 'me'];
 
 const FOCUS_RING =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent';
@@ -136,7 +137,7 @@ export function NocturneCollaborationPanel({
     clearRoomError,
   } = useRealtime();
 
-  const [tab, setTab] = useState<'room' | 'people' | 'me'>(initialTab ?? 'room');
+  const [tab, setTab] = useState<'room' | 'people' | 'servers' | 'me'>(initialTab ?? 'room');
   const [draft, setDraft] = useState(initialPrefill ?? '');
   const [invitedIds, setInvitedIds] = useState<Set<string>>(() => new Set());
   const [discoveryFilter, setDiscoveryFilter] = useState<SocialDiscoveryFilter>('all');
@@ -153,9 +154,10 @@ export function NocturneCollaborationPanel({
   const panelRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const tabButtonRefs = useRef<Record<'room' | 'people' | 'me', HTMLButtonElement | null>>({
+  const tabButtonRefs = useRef<Record<'room' | 'people' | 'servers' | 'me', HTMLButtonElement | null>>({
     room: null,
     people: null,
+    servers: null,
     me: null,
   });
   const backButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -819,7 +821,7 @@ export function NocturneCollaborationPanel({
         ) : (
           <>
             <div
-              className="px-4 border-b border-line flex items-center gap-5 shrink-0"
+              className="px-4 border-b border-line flex items-center gap-4 overflow-x-auto shrink-0"
               role="tablist"
               aria-label="People panel sections"
             >
@@ -827,7 +829,8 @@ export function NocturneCollaborationPanel({
                 [
                   { id: 'room', label: `Room (${sameRoomCount})` },
                   { id: 'people', label: `People (${allUnfilteredDiscovery.counts.all})` },
-                  { id: 'me', label: 'My presence' },
+                  { id: 'servers', label: 'Servers' },
+                  { id: 'me', label: 'Presence' },
                 ] as const
               ).map((t, idx) => (
                 <button
@@ -1598,6 +1601,14 @@ export function NocturneCollaborationPanel({
                   </>
                 )}
               </div>
+            ) : null}
+
+            {tab === 'servers' ? (
+              <WorldServersTab
+                currentRoomScope={currentRoomScope}
+                currentRoomLabel={roomLabel}
+                currentRoute={currentRoute}
+              />
             ) : null}
 
             {tab === 'me' ? (

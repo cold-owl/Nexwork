@@ -7,7 +7,7 @@
  *   verify       (read-only)           Verify all 19 tables, 32 FKs, 59 indexes, 23 triggers & FK integrity.
  *   verify-v3    (read-only)           Verify full additive 0001-0010 Draftwork 3.x schema & FK integrity.
  *   plan-upgrade (read-only)           Pre-flight check for contiguous additive upgrade (blocks gaps/out-of-order).
- *   verify-full  (read-only)           Verify full schema (0001-0034), contiguous ledger, append-only triggers & FK integrity.
+ *   verify-full  (read-only)           Verify full schema (0001-0035), contiguous ledger, append-only triggers & FK integrity.
  *   verify-seed  (read-only)           Verify demo row counts, is_demo safety invariants & FK integrity.
  *   migrate      (requires approval)   Pre-flight inspect -> 0023 cleanup gate (if pending) -> apply pending migrations -> verify schema.
  *   seed         (requires approval)   Verify schema -> skip if already seeded -> run seed.sql -> verify-seed.
@@ -303,10 +303,11 @@ export const ALL_MIGRATIONS_FULL = Object.freeze([
   '0032_sliding_rate_limit_events.sql',
   '0033_user_personalization.sql',
   '0034_academy_plan_profile_snapshot.sql',
+  '0035_world_multiplayer_servers.sql',
 ]);
 
 export const MIGRATION_RANGE_LABEL = `0001-${String(ALL_MIGRATIONS_FULL.length).padStart(4, '0')}`;
-export const EXPECTED_FULL_INDEX_COUNT = 228;
+export const EXPECTED_FULL_INDEX_COUNT = 237;
 export const EXPECTED_FULL_TRIGGER_COUNT = 35;
 
 export const EXPECTED_FULL_TABLES = Object.freeze([
@@ -372,6 +373,7 @@ export const EXPECTED_FULL_TABLES = Object.freeze([
   'economy_audit_log',
   'task_dependencies', 'task_templates', 'task_watchers',
   'user_coordination_preferences', 'user_eligibility_declarations', 'user_personalization', 'users',
+  'world_server_assignments', 'world_server_invitations', 'world_server_reservations', 'world_servers',
 ]);
 
 export const MIGRATION_CREATED_TABLES = Object.freeze({
@@ -387,12 +389,18 @@ export const MIGRATION_CREATED_TABLES = Object.freeze({
   '0031_realtime_tickets.sql': ['realtime_ws_tickets'],
   '0032_sliding_rate_limit_events.sql': ['rate_limit_events'],
   '0033_user_personalization.sql': ['user_personalization'],
+  '0035_world_multiplayer_servers.sql': [
+    'world_servers',
+    'world_server_assignments',
+    'world_server_reservations',
+    'world_server_invitations',
+  ],
 });
 
 /**
  * Expected table inventory for a contiguous migration prefix. Tables created by
  * migrations that are still pending are excluded; the 0001-0025 base inventory
- * therefore resolves to 175 tables, and 0033 resolves to all 192 tables.
+ * therefore resolves to 175 tables, and 0035 resolves to all 196 tables.
  */
 export function expectedTablesForMigrationPrefix(migrationNames = []) {
   const applied = new Set(migrationNames);
@@ -1691,7 +1699,7 @@ function main() {
   }
 
   if (mode === 'migrate') {
-    // The production upgrade target is the complete contiguous sequence (0001-0034).
+    // The production upgrade target is the complete contiguous sequence (0001-0035).
     const plan = runPlanUpgrade(targetFlag);
     if (!plan.seqOk) {
       console.error('\nSTOPPED: Migration files are not a valid contiguous sequence.');

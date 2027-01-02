@@ -1,3 +1,4 @@
+import { parseCanonicalAppOrigin, parseExactOrigin } from '../../src/lib/runtimeConfig.ts';
 import type { CookieSameSiteMode, Env, SessionTransportMode } from './types.ts';
 
 export const SESSION_COOKIE_NAME = 'draftwork_session';
@@ -10,22 +11,16 @@ type OriginConfig = Pick<Env, 'ALLOWED_ORIGINS'> & Partial<Pick<Env, 'APP_PUBLIC
 type CorsConfig = OriginConfig & Pick<Env, 'SESSION_TRANSPORT'>;
 
 export function parseAllowedOrigins(env: OriginConfig): string[] {
-  const configured = [
-    ...(env.ALLOWED_ORIGINS ?? '').split(','),
-    env.APP_PUBLIC_URL ?? '',
-  ];
   const allowed = new Set<string>();
-  for (const rawOrigin of configured) {
-    const origin = rawOrigin.trim();
-    if (!origin || origin === '*') continue;
-    try {
-      const parsed = new URL(origin);
-      if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.origin === origin) {
-        allowed.add(origin);
-      }
-    } catch {
-      // Ignore malformed origin entries; never broaden the allowlist.
+  for (const rawOrigin of (env.ALLOWED_ORIGINS ?? '').split(',')) {
+    const exact = parseExactOrigin(rawOrigin);
+    if (exact) {
+      allowed.add(exact);
     }
+  }
+  const canonicalAppOrigin = parseCanonicalAppOrigin(env.APP_PUBLIC_URL);
+  if (canonicalAppOrigin) {
+    allowed.add(canonicalAppOrigin);
   }
   return [...allowed];
 }
@@ -48,7 +43,7 @@ export function getAllowedOrigin(request: Request, env: OriginConfig): string | 
   return allowlist.includes(origin) ? origin : null;
 }
 
-function resolveRequestId(request: Request): string {
+export function resolveRequestId(request: Request): string {
   const incoming = request.headers.get('x-request-id')?.trim();
   if (incoming && /^[a-zA-Z0-9._:-]{8,128}$/.test(incoming)) {
     return incoming;
@@ -209,10 +204,24 @@ export function isMutatingMethod(method: string): boolean {
   return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
 }
 
+export type CsrfErrorCode =
+  | 'WORKER_ORIGIN_CONFIG_MISSING'
+  | 'WORKER_ORIGIN_NULL'
+  | 'WORKER_ORIGIN_MALFORMED'
+  | 'WORKER_ORIGIN_NOT_ALLOWED'
+  | 'WORKER_ORIGIN_MISSING'
+  | 'WORKER_CSRF_HEADER_MISSING'
+  | 'WORKER_CSRF_HEADER_INVALID';
+
+export type CsrfVerificationResult =
+  | { ok: true }
+  | { ok: false; code: CsrfErrorCode; layer: 'worker_csrf'; error: string; remediation: string };
+
 /**
  * Validates Origin allowlist and custom CSRF header for mutating requests.
- * - Cross-origin requests with an Origin header MUST match ALLOWED_ORIGINS exactly
- *   (including scheme, host, and port). `null` or malformed origins are rejected.
+ * - Cross-origin requests with an Origin header MUST match ALLOWED_ORIGINS or
+ *   canonical APP_PUBLIC_URL exactly (including scheme, host, and port). `null`
+ *   or malformed origins are rejected.
  * - Cookie-authenticated mutations MUST present both an exact allowed Origin header
  *   AND X-Requested-With: Draftwork. Referer and X-Requested-With alone never substitute for Origin.
  * - Bearer-authenticated mutations validate Origin when present.
@@ -221,7 +230,7 @@ export function verifyCsrf(
   request: Request,
   env: CorsConfig,
   authSource: 'cookie' | 'bearer' | 'none',
-): { ok: true } | { ok: false; error: string } {
+): CsrfVerificationResult {
   if (!isMutatingMethod(request.method)) {
     return { ok: true };
   }
@@ -229,8 +238,42 @@ export function verifyCsrf(
   const origin = request.headers.get('origin');
   let matchedOrigin: string | null = null;
   if (origin !== null) {
-    if (!origin || origin === 'null' || !getAllowedOrigin(request, env)) {
-      return { ok: false, error: 'Cross-origin request blocked.' };
+    if (!origin || origin === 'null') {
+      return {
+        ok: false,
+        code: 'WORKER_ORIGIN_NULL',
+        layer: 'worker_csrf',
+        error: 'Cross-origin request blocked.',
+        remediation: 'Open Draftwork directly on the official application origin and reload the page.',
+      };
+    }
+    if (!parseExactOrigin(origin)) {
+      return {
+        ok: false,
+        code: 'WORKER_ORIGIN_MALFORMED',
+        layer: 'worker_csrf',
+        error: 'Cross-origin request blocked.',
+        remediation: 'Ensure the browser sends a valid exact scheme://host[:port] Origin header.',
+      };
+    }
+    const allowlist = parseAllowedOrigins(env);
+    if (allowlist.length === 0) {
+      return {
+        ok: false,
+        code: 'WORKER_ORIGIN_CONFIG_MISSING',
+        layer: 'worker_csrf',
+        error: 'Cross-origin request blocked.',
+        remediation: 'Configure APP_PUBLIC_URL and ALLOWED_ORIGINS in the Worker environment settings.',
+      };
+    }
+    if (!allowlist.includes(origin)) {
+      return {
+        ok: false,
+        code: 'WORKER_ORIGIN_NOT_ALLOWED',
+        layer: 'worker_csrf',
+        error: 'Cross-origin request blocked.',
+        remediation: 'Use the official Draftwork origin or verify APP_PUBLIC_URL, ALLOWED_ORIGINS, and Pages proxy HMAC signing.',
+      };
     }
     matchedOrigin = origin;
   }
@@ -238,13 +281,31 @@ export function verifyCsrf(
   const csrfHeader = request.headers.get(CSRF_HEADER_NAME);
   if (authSource === 'cookie') {
     if (!matchedOrigin) {
-      return { ok: false, error: 'Missing Origin header for cookie-authenticated mutation.' };
+      return {
+        ok: false,
+        code: 'WORKER_ORIGIN_MISSING',
+        layer: 'worker_csrf',
+        error: 'Missing Origin header for cookie-authenticated mutation.',
+        remediation: 'Reload the page and retry from the official Draftwork origin so the browser includes the Origin header.',
+      };
     }
     if (csrfHeader !== CSRF_HEADER_VALUE) {
-      return { ok: false, error: 'Missing CSRF protection header.' };
+      return {
+        ok: false,
+        code: 'WORKER_CSRF_HEADER_MISSING',
+        layer: 'worker_csrf',
+        error: 'Missing CSRF protection header.',
+        remediation: 'Reload the page to restore the latest Draftwork client bundle and retry.',
+      };
     }
   } else if (origin && csrfHeader && csrfHeader !== CSRF_HEADER_VALUE) {
-    return { ok: false, error: 'Invalid CSRF protection header.' };
+    return {
+      ok: false,
+      code: 'WORKER_CSRF_HEADER_INVALID',
+      layer: 'worker_csrf',
+      error: 'Invalid CSRF protection header.',
+      remediation: 'Reload the page to restore the latest Draftwork client bundle and retry.',
+    };
   }
 
   return { ok: true };

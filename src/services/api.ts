@@ -50,11 +50,26 @@ export class ApiError extends Error {
   status: number;
   requestId?: string;
   code?: string;
-  constructor(message: string, status: number, requestId?: string, code?: string) {
+  layer?: string;
+  remediation?: string;
+  diagnosticCode?: string;
+  data?: unknown;
+  constructor(
+    message: string,
+    status: number,
+    requestId?: string,
+    code?: string,
+    meta?: { layer?: string; remediation?: string; diagnosticCode?: string },
+    data?: unknown,
+  ) {
     super(message);
     this.status = status;
     this.requestId = requestId;
     this.code = code;
+    this.layer = meta?.layer;
+    this.remediation = meta?.remediation;
+    this.diagnosticCode = meta?.diagnosticCode;
+    this.data = data;
   }
 }
 
@@ -162,15 +177,28 @@ export async function apiRequest<T>(
     }
 
     if (!response.ok) {
+      const obj = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
       const message =
-        payload && typeof payload === 'object' && 'error' in payload && typeof payload.error === 'string'
-          ? payload.error
+        obj && typeof obj.error === 'string'
+          ? obj.error
           : `Request failed (${response.status})`;
-      const code =
-        payload && typeof payload === 'object' && 'code' in payload && typeof payload.code === 'string'
-          ? payload.code
-          : undefined;
-      throw new ApiError(message, response.status, requestId, code);
+      const code = obj && typeof obj.code === 'string' ? obj.code : undefined;
+      const layer = obj && typeof obj.layer === 'string' ? obj.layer : undefined;
+      const remediation = obj && typeof obj.remediation === 'string' ? obj.remediation : undefined;
+      const diagnosticCode = obj && typeof obj.diagnosticCode === 'string' ? obj.diagnosticCode : undefined;
+      const bodyRequestId = obj && typeof obj.requestId === 'string' ? obj.requestId : undefined;
+      throw new ApiError(
+        message,
+        response.status,
+        requestId ?? bodyRequestId,
+        code,
+        {
+          layer,
+          remediation,
+          diagnosticCode,
+        },
+        payload,
+      );
     }
 
     if (payload === null || typeof payload !== 'object') {

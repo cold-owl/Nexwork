@@ -96,12 +96,19 @@ export interface RealtimeSocketAttachment {
   displayName: string;
   platformRole: 'user' | 'moderator' | 'admin';
   sessionTokenHash: string;
+  serverId?: string | null;
   connectedAt: number;
   lastMoveMs: number;
   lastChatMs: number;
   lastSessionVerifiedMs?: number;
   chatTimestamps: number[];
   participant: RemoteParticipant;
+}
+
+interface SlotReservation {
+  reservationId: string;
+  userId: string;
+  expiresAtMs: number;
 }
 
 export interface RealtimeDoOptions {
@@ -289,6 +296,10 @@ export class NocturneRealtimeHubDO {
     active: boolean;
     platformRole?: 'user' | 'moderator' | 'admin';
   }>(SESSION_RECHECK_INTERVAL_MS, PERMISSION_CACHE_MAX_ENTRIES);
+  /** Synchronous in-memory admission reservations for strict atomic 25-player World server capping. */
+  private readonly reservations = new Map<string, SlotReservation>();
+  private configuredServerId: string | null = null;
+  private configuredMaxPlayers: number | null = null;
 
   constructor(ctx: DurableObjectStateLike, env: Env, options?: RealtimeDoOptions) {
     this.ctx = ctx;
@@ -576,6 +587,42 @@ export class NocturneRealtimeHubDO {
     this.broadcastLeaveIfLast(userId, ws, nowMs);
   }
 
+  private pruneExpiredReservations(nowMs: number): void {
+    for (const [reservationId, entry] of this.reservations) {
+      if (entry.expiresAtMs <= nowMs) {
+        this.reservations.delete(reservationId);
+      }
+    }
+  }
+
+  private collectFreshSlotState(nowMs: number): {
+    uniqueUserIds: Set<string>;
+    visibleUserIds: Set<string>;
+    freshSockets: number;
+    reservedOtherUserIds: Set<string>;
+  } {
+    this.pruneExpiredReservations(nowMs);
+    const uniqueUserIds = new Set<string>();
+    const visibleUserIds = new Set<string>();
+    let freshSockets = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = this.readAttachment(ws);
+      if (!att || !isPresenceFresh(att.participant.updatedAt, nowMs)) continue;
+      freshSockets += 1;
+      uniqueUserIds.add(att.userId);
+      if (att.participant.visibility !== 'invisible') {
+        visibleUserIds.add(att.userId);
+      }
+    }
+    const reservedOtherUserIds = new Set<string>();
+    for (const entry of this.reservations.values()) {
+      if (!uniqueUserIds.has(entry.userId)) {
+        reservedOtherUserIds.add(entry.userId);
+      }
+    }
+    return { uniqueUserIds, visibleUserIds, freshSockets, reservedOtherUserIds };
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
@@ -583,20 +630,180 @@ export class NocturneRealtimeHubDO {
 
     if (pathname === '/internal/status' && method === 'GET') {
       const nowMs = this.now();
-      const visibleUsers = new Set<string>();
-      let freshSockets = 0;
-      for (const ws of this.ctx.getWebSockets()) {
-        const att = this.readAttachment(ws);
-        if (!att || !isPresenceFresh(att.participant.updatedAt, nowMs)) continue;
-        freshSockets += 1;
-        if (att.participant.visibility !== 'invisible') {
-          visibleUsers.add(att.userId);
+      const { uniqueUserIds, visibleUserIds, freshSockets, reservedOtherUserIds } =
+        this.collectFreshSlotState(nowMs);
+      const includeParticipants = url.searchParams.get('includeParticipants') === '1';
+      let participants: Array<{
+        userId: string;
+        username: string;
+        displayName: string;
+        districtId: string;
+        roomId: string;
+        roomScope: string;
+        visibility: string;
+        inWorld: boolean;
+      }> | undefined;
+
+      if (includeParticipants) {
+        const latestByUser = new Map<string, RealtimeSocketAttachment>();
+        for (const ws of this.ctx.getWebSockets()) {
+          const att = this.readAttachment(ws);
+          if (!att || !isPresenceFresh(att.participant.updatedAt, nowMs)) continue;
+          const prev = latestByUser.get(att.userId);
+          if (!prev || att.participant.updatedAt >= prev.participant.updatedAt) {
+            latestByUser.set(att.userId, att);
+          }
+        }
+        participants = [];
+        for (const att of latestByUser.values()) {
+          if (att.participant.visibility === 'invisible') continue;
+          participants.push({
+            userId: att.userId,
+            username: att.username,
+            displayName: att.displayName,
+            districtId: att.participant.districtId,
+            roomId: att.participant.roomId,
+            roomScope: att.participant.roomScope,
+            visibility: att.participant.visibility,
+            inWorld: att.participant.inWorld !== false,
+          });
         }
       }
+
       return new Response(
-        JSON.stringify({ ok: true, onlineCount: visibleUsers.size, socketCount: freshSockets }),
+        JSON.stringify({
+          ok: true,
+          serverId: this.configuredServerId,
+          onlineCount: visibleUserIds.size,
+          uniquePlayerCount: uniqueUserIds.size,
+          reservedCount: reservedOtherUserIds.size,
+          occupiedSlots: uniqueUserIds.size + reservedOtherUserIds.size,
+          maxPlayers: this.configuredMaxPlayers,
+          socketCount: freshSockets,
+          ...(participants ? { participants } : {}),
+        }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       );
+    }
+
+    if (pathname === '/internal/reserve' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as {
+        userId?: string;
+        reservationId?: string;
+        ttlMs?: number;
+        maxPlayers?: number;
+        serverId?: string;
+      } | null;
+      const userId = body?.userId?.trim();
+      const reservationId = body?.reservationId?.trim();
+      const maxPlayers =
+        typeof body?.maxPlayers === 'number' && Number.isInteger(body.maxPlayers) && body.maxPlayers >= 1
+          ? Math.min(25, body.maxPlayers)
+          : 25;
+      const ttlMs =
+        typeof body?.ttlMs === 'number' && Number.isFinite(body.ttlMs)
+          ? Math.max(5_000, Math.min(120_000, Math.round(body.ttlMs)))
+          : 45_000;
+      if (!userId || !reservationId) {
+        return new Response(JSON.stringify({ error: 'Missing userId or reservationId.' }), {
+          status: 400,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (body?.serverId?.trim()) {
+        this.configuredServerId = body.serverId.trim();
+      }
+      this.configuredMaxPlayers = maxPlayers;
+
+      // CRITICAL: synchronous check-and-reserve with zero awaits to prevent race conditions on slot #25.
+      const nowMs = this.now();
+      const { uniqueUserIds, reservedOtherUserIds } = this.collectFreshSlotState(nowMs);
+      const alreadyAdmitted = uniqueUserIds.has(userId) || reservedOtherUserIds.has(userId);
+      const occupiedSlots = uniqueUserIds.size + reservedOtherUserIds.size;
+
+      if (!alreadyAdmitted && occupiedSlots >= maxPlayers) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            code: 'SERVER_FULL',
+            error: `This World server is full (${uniqueUserIds.size}/${maxPlayers} players).`,
+            serverId: this.configuredServerId,
+            currentPlayers: uniqueUserIds.size,
+            occupiedSlots,
+            maxPlayers,
+          }),
+          { status: 409, headers: { 'content-type': 'application/json' } },
+        );
+      }
+
+      this.reservations.set(reservationId, {
+        reservationId,
+        userId,
+        expiresAtMs: nowMs + ttlMs,
+      });
+
+      const nextOccupied = alreadyAdmitted ? occupiedSlots : occupiedSlots + 1;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          reservationId,
+          serverId: this.configuredServerId,
+          currentPlayers: uniqueUserIds.size,
+          occupiedSlots: nextOccupied,
+          maxPlayers,
+          expiresAtMs: nowMs + ttlMs,
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+
+    if (pathname === '/internal/release' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as {
+        reservationId?: string;
+        userId?: string;
+      } | null;
+      const reservationId = body?.reservationId?.trim();
+      let released = 0;
+      if (reservationId && this.reservations.delete(reservationId)) {
+        released += 1;
+      }
+      const userId = body?.userId?.trim();
+      if (userId) {
+        for (const [id, entry] of this.reservations) {
+          if (entry.userId === userId) {
+            this.reservations.delete(id);
+            released += 1;
+          }
+        }
+      }
+      return new Response(JSON.stringify({ ok: true, released }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+
+    if (pathname === '/internal/evict-user' && method === 'POST') {
+      const body = (await request.json().catch(() => null)) as { userId?: string; reason?: string } | null;
+      const userId = body?.userId?.trim();
+      if (!userId) {
+        return new Response(JSON.stringify({ error: 'Missing userId.' }), { status: 400 });
+      }
+      const reason = body?.reason?.trim() || 'Transferred to another World server.';
+      const nowMs = this.now();
+      for (const [id, entry] of this.reservations) {
+        if (entry.userId === userId) this.reservations.delete(id);
+      }
+      let closed = 0;
+      for (const ws of this.ctx.getWebSockets(`user:${userId}`)) {
+        safeSend(ws, { type: 'connection:revoked', reason });
+        safeClose(ws, 4002, reason);
+        this.broadcastLeaveIfLast(userId, ws, nowMs);
+        closed += 1;
+      }
+      return new Response(JSON.stringify({ ok: true, closed }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
     }
 
     if (pathname === '/internal/connect' && method === 'GET') {
@@ -607,6 +814,14 @@ export class NocturneRealtimeHubDO {
       const platformRole: 'user' | 'moderator' | 'admin' =
         roleHeader === 'admin' || roleHeader === 'moderator' ? roleHeader : 'user';
       const sessionTokenHash = request.headers.get('x-rt-session-hash')?.trim();
+      const serverIdHeader = request.headers.get('x-rt-server-id')?.trim() || null;
+      const reservationIdHeader = request.headers.get('x-rt-reservation-id')?.trim() || null;
+      const maxPlayersHeader = request.headers.get('x-rt-max-players');
+      const parsedMaxPlayers = maxPlayersHeader ? Number(maxPlayersHeader) : null;
+      const maxPlayers =
+        parsedMaxPlayers !== null && Number.isInteger(parsedMaxPlayers) && parsedMaxPlayers >= 1
+          ? Math.min(25, parsedMaxPlayers)
+          : null;
 
       if (!userId || !username || !sessionTokenHash) {
         return new Response(JSON.stringify({ error: 'Missing verified realtime identity headers.' }), {
@@ -615,7 +830,16 @@ export class NocturneRealtimeHubDO {
         });
       }
 
+      if (serverIdHeader) {
+        this.configuredServerId = serverIdHeader;
+      }
+      if (maxPlayers !== null) {
+        this.configuredMaxPlayers = maxPlayers;
+      }
+
       const nowMs = this.now();
+      this.pruneExpiredReservations(nowMs);
+
       // Count only fresh active sockets; evict stale sockets belonging to this user first
       let activeForUser = 0;
       for (const existingWs of this.ctx.getWebSockets(`user:${userId}`)) {
@@ -629,9 +853,42 @@ export class NocturneRealtimeHubDO {
 
       if (activeForUser >= MAX_CONNECTIONS_PER_USER) {
         return new Response(
-          JSON.stringify({ error: `Too many active realtime connections (max ${MAX_CONNECTIONS_PER_USER} per user).` }),
+          JSON.stringify({
+            error: `Too many active realtime connections (max ${MAX_CONNECTIONS_PER_USER} per user).`,
+            code: 'MAX_CONNECTIONS_PER_USER',
+          }),
           { status: 429, headers: { 'content-type': 'application/json' } },
         );
+      }
+
+      // Enforce strict unique-player cap for World server instances (synchronous, zero awaits).
+      const effectiveMaxPlayers = serverIdHeader ? (maxPlayers ?? 25) : null;
+      if (effectiveMaxPlayers !== null) {
+        const { uniqueUserIds, reservedOtherUserIds } = this.collectFreshSlotState(nowMs);
+        const hasValidReservation = Boolean(
+          reservationIdHeader &&
+            this.reservations.get(reservationIdHeader)?.userId === userId,
+        );
+        const alreadyHasSlot = uniqueUserIds.has(userId) || hasValidReservation || reservedOtherUserIds.has(userId);
+        const occupiedSlots = uniqueUserIds.size + reservedOtherUserIds.size;
+
+        if (!alreadyHasSlot && occupiedSlots >= effectiveMaxPlayers) {
+          return new Response(
+            JSON.stringify({
+              error: `This World server is full (${uniqueUserIds.size}/${effectiveMaxPlayers} players).`,
+              code: 'SERVER_FULL',
+              serverId: serverIdHeader,
+              currentPlayers: uniqueUserIds.size,
+              occupiedSlots,
+              maxPlayers: effectiveMaxPlayers,
+            }),
+            { status: 409, headers: { 'content-type': 'application/json' } },
+          );
+        }
+
+        if (reservationIdHeader && this.reservations.get(reservationIdHeader)?.userId === userId) {
+          this.reservations.delete(reservationIdHeader);
+        }
       }
 
       const { client, server } = this.createPair();
@@ -650,6 +907,7 @@ export class NocturneRealtimeHubDO {
         y: 0,
         z: 36,
         yaw: 0,
+        ...(serverIdHeader ? { serverId: serverIdHeader } : {}),
         updatedAt: nowMs,
       };
       const attachment: RealtimeSocketAttachment = {
@@ -658,6 +916,7 @@ export class NocturneRealtimeHubDO {
         displayName,
         platformRole,
         sessionTokenHash,
+        ...(serverIdHeader ? { serverId: serverIdHeader } : {}),
         connectedAt: nowMs,
         lastMoveMs: 0,
         lastChatMs: 0,
@@ -666,7 +925,9 @@ export class NocturneRealtimeHubDO {
         participant: initialParticipant,
       };
 
-      this.ctx.acceptWebSocket(server, [`user:${userId}`, `session:${sessionTokenHash}`]);
+      const tags = [`user:${userId}`, `session:${sessionTokenHash}`];
+      if (serverIdHeader) tags.push(`server:${serverIdHeader}`);
+      this.ctx.acceptWebSocket(server, tags);
       this.writeAttachment(server, attachment);
       await this.ensureAlarm();
 
@@ -675,6 +936,7 @@ export class NocturneRealtimeHubDO {
         type: 'presence:snapshot',
         selfUserId: userId,
         participants: snapshot,
+        ...(serverIdHeader ? { serverId: serverIdHeader, maxPlayers: effectiveMaxPlayers } : {}),
         serverTime: nowMs,
       });
       safeSend(server, {
@@ -1226,6 +1488,7 @@ export class NocturneRealtimeHubDO {
         roomScope: msg.roomScope,
         roomLabel: msg.roomLabel,
         route: msg.route,
+        ...(att.serverId ? { serverId: att.serverId } : {}),
         at: nowIso,
       };
       const invitePayload = JSON.stringify({ type: 'room:invite', invite } satisfies ServerRealtimeMessage);

@@ -126,6 +126,29 @@ import {
   createGpuFencePacer,
   shouldSuppressWorldLoop,
 } from './engine/worldRendering';
+import {
+  clampCrowdDensity,
+  clampDrawDistance,
+  computeNeonSpillAttenuation,
+  createContextLossSnapshot,
+  resolveWorldFormMix,
+  shouldFallbackPermanentlyOnRestoreFailure,
+} from './engine/worldEnvironment';
+import {
+  createDashDiagnosticsState,
+  createDiagAttrWriter,
+  inspectObjectRigMeshes,
+  isFallbackRigInspectionValid,
+  isFullRigInspectionValid,
+} from './engine/worldCharacterRig';
+import {
+  evaluateProjectedLabelBounds,
+  isColliderSolidForCamera,
+  resetProjectedRect,
+  resolveBuildingExitCameraMode,
+  syncDoorLookupMap,
+} from './engine/worldBuildingExit';
+import { createPrtStepContextBuilder } from './engine/worldTransitStepContext';
 import { NOCTURNE_SCROLL_EVENT } from '../../lib/nocturneEvents';
 import {
   getWorldDisplayById,
@@ -382,7 +405,6 @@ import {
   stepMaglevTrains,
   stepPrtPods,
   type ActiveTransitJourney,
-  type PrtPodObstacle,
   type PrtPodStepContext,
 } from '../../lib/nocturneTransit';
 
@@ -948,17 +970,8 @@ function SpatialWorldCanvas() {
       return l;
     });
     const targetNeonSpillBaseIntensities = neonSpillLights.map((l) => l.intensity);
-    const computeNeonSpillTarget = (idx: number, base: number, camX: number, camY: number, camZ: number): number => {
-      if (base <= 0) return 0;
-      const [ax, ay, az, dist] = neonSpillAnchors[idx];
-      const d = Math.hypot(camX - ax, camY - ay, camZ - az);
-      const inner = dist * 0.9;
-      const outer = dist * 2.4;
-      if (d <= inner) return base;
-      if (d >= outer) return 0;
-      const t = (d - inner) / Math.max(1, outer - inner);
-      return base * (1 - t * t * (3 - 2 * t));
-    };
+    const computeNeonSpillTarget = (idx: number, base: number, camX: number, camY: number, camZ: number): number =>
+      computeNeonSpillAttenuation(neonSpillAnchors[idx], base, camX, camY, camZ);
 
     let targetHubIntensity = initPreset.hubPointIntensity;
     let targetRimIntensity = initPreset.rimLightIntensity;
@@ -1545,65 +1558,8 @@ function SpatialWorldCanvas() {
     let fullRigInitialized = false;
     let fallbackInitialized = false;
     let fallbackInitError: string | null = null;
-    const inspectRigMeshes = (root: THREE.Object3D) => {
-      root.updateWorldMatrix(true, true);
-      let childMeshCount = 0;
-      let visibleMeshCount = 0;
-      let validGeometryCount = 0;
-      let missingVertexColorCount = 0;
-      root.traverse((obj) => {
-        if (!(obj as THREE.Mesh).isMesh) return;
-        const mesh = obj as THREE.Mesh;
-        childMeshCount += 1;
-        let ancestorsVisible = true;
-        let cur: THREE.Object3D | null = mesh;
-        while (cur) {
-          if (!cur.visible) {
-            ancestorsVisible = false;
-            break;
-          }
-          cur = cur.parent;
-        }
-        if (ancestorsVisible) visibleMeshCount += 1;
-        const posAttr = mesh.geometry?.getAttribute?.('position');
-        if (posAttr && posAttr.count > 0) {
-          validGeometryCount += 1;
-        }
-        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        for (const mat of mats) {
-          if (mat && (mat as THREE.Material).vertexColors && !mesh.geometry?.getAttribute?.('color')) {
-            missingVertexColorCount += 1;
-            break;
-          }
-        }
-      });
-      const wp = new THREE.Vector3();
-      const ws = new THREE.Vector3();
-      root.getWorldPosition(wp);
-      root.getWorldScale(ws);
-      return {
-        childMeshCount,
-        visibleMeshCount,
-        validGeometryCount,
-        missingVertexColorCount,
-        worldPosition: {
-          x: Math.round(wp.x * 1000) / 1000,
-          y: Math.round(wp.y * 1000) / 1000,
-          z: Math.round(wp.z * 1000) / 1000,
-        },
-        worldScale: {
-          x: Math.round(ws.x * 1000) / 1000,
-          y: Math.round(ws.y * 1000) / 1000,
-          z: Math.round(ws.z * 1000) / 1000,
-        },
-      };
-    };
-    const dashDiagnostics = {
-      activationCount: 0,
-      rejectionCount: 0,
-      lastActivatedAtMs: null as number | null,
-      lastRejectionReason: null as string | null,
-    };
+    const inspectRigMeshes = inspectObjectRigMeshes;
+    const dashDiagnostics = createDashDiagnosticsState();
     let worldFormState = createInitialWorldTransformationState();
     let transformationProgress = 0;
     let localCharacter: LocalPlayerCharacterRig;
@@ -1614,12 +1570,7 @@ function SpatialWorldCanvas() {
         castShadow: renderer.shadowMap.enabled,
       });
       const stats = inspectRigMeshes(candidate.root);
-      if (
-        stats.childMeshCount === 0 ||
-        stats.validGeometryCount === 0 ||
-        stats.visibleMeshCount === 0 ||
-        stats.missingVertexColorCount > 0
-      ) {
+      if (!isFullRigInspectionValid(stats)) {
         candidate.dispose();
         throw new Error(
           `Invalid full avatar rig (meshes=${stats.childMeshCount}, visibleMeshes=${stats.visibleMeshCount}, validGeo=${stats.validGeometryCount}, missingVertexColors=${stats.missingVertexColorCount})`,
@@ -1636,7 +1587,7 @@ function SpatialWorldCanvas() {
         appearance: avatarAppearanceRef.current,
       });
       const fbStats = inspectRigMeshes(fb.root);
-      if (fbStats.childMeshCount > 0 && fbStats.validGeometryCount > 0 && fbStats.missingVertexColorCount === 0) {
+      if (isFallbackRigInspectionValid(fbStats)) {
         fallbackInitialized = true;
       } else {
         fallbackInitError = `Invalid fallback avatar rig (meshes=${fbStats.childMeshCount}, validGeo=${fbStats.validGeometryCount}, missingVertexColors=${fbStats.missingVertexColorCount})`;
@@ -1679,39 +1630,15 @@ function SpatialWorldCanvas() {
     const dynamicCollisionStats = createDynamicCollisionStats();
     const dynamicCollisionScratch = createDynamicCollisionScratch();
     const prtSimScratch = createPrtPodSimulationScratch();
-    const prtContextPeds: PrtPodObstacle[] = [];
-    const prtContextVehs: PrtPodObstacle[] = [];
-    const prtRemotePedPool: PrtPodObstacle[] = [];
-    const prtRemoteVehPool: PrtPodObstacle[] = [];
-    const prtRemotePedsCache: PrtPodObstacle[] = [];
-    const prtRemoteVehsCache: PrtPodObstacle[] = [];
-    const prtContextRemoteScratch: DynamicEntity[] = [];
-    const prtLocalPedObstacle: PrtPodObstacle = {
-      id: 'local-player',
-      x: 0,
-      y: 0,
-      z: 0,
-      radiusM: PLAYER_RADIUS_M,
-      heightM: PLAYER_HEIGHT_M,
-      roomScope: 'exterior',
-    };
-    const prtLocalVehObstacle: PrtPodObstacle = {
-      id: 'local-player',
-      x: 0,
-      y: 0,
-      z: 0,
-      radiusM: Math.hypot(HOVER_VEHICLE_HALF_WIDTH_M, HOVER_VEHICLE_HALF_LENGTH_M),
-      halfWidthM: HOVER_VEHICLE_HALF_WIDTH_M,
-      halfLengthM: HOVER_VEHICLE_HALF_LENGTH_M,
-      heightM: HOVER_VEHICLE_HEIGHT_M,
-      roomScope: 'exterior',
-    };
-    const prtStepContextScratch: PrtPodStepContext = {
-      pedestrians: prtContextPeds,
-      vehicles: prtContextVehs,
+    const prtStepContextBuilder = createPrtStepContextBuilder({
       world: physicsWorld,
       scratch: prtSimScratch,
-    };
+      playerRadiusM: PLAYER_RADIUS_M,
+      playerHeightM: PLAYER_HEIGHT_M,
+      hoverVehicleHalfWidthM: HOVER_VEHICLE_HALF_WIDTH_M,
+      hoverVehicleHalfLengthM: HOVER_VEHICLE_HALF_LENGTH_M,
+      hoverVehicleHeightM: HOVER_VEHICLE_HEIGHT_M,
+    });
     const dynamicRemoteScratch: DynamicEntity[] = [];
     const dynamicPrtScratch: DynamicEntity[] = [];
     const dynamicSolverInput: DynamicEntity[] = [];
@@ -1731,101 +1658,19 @@ function SpatialWorldCanvas() {
       existingLocalLoc?: ReturnType<typeof locatePlayerInWorld>,
       reuseRemotes = false,
     ): PrtPodStepContext => {
-      if (!reuseRemotes) {
-        prtRemotePedsCache.length = 0;
-        prtRemoteVehsCache.length = 0;
-        const remoteEntities = remoteAvatars.getDynamicEntities(
-          playerState.x,
-          playerState.z,
-          180,
-          prtContextRemoteScratch,
-        );
-        let pedIdx = 0;
-        let vehIdx = 0;
-        for (let i = 0; i < remoteEntities.length; i++) {
-          const re = remoteEntities[i];
-          if (re.roomScope !== 'exterior') continue;
-          if (re.kind === 'player-vehicle') {
-            let slot = prtRemoteVehPool[vehIdx];
-            if (!slot) {
-              slot = {
-                id: re.id,
-                x: re.x,
-                y: re.y,
-                z: re.z,
-                radiusM: re.radiusM,
-                halfWidthM: re.halfWidthM,
-                halfLengthM: re.halfLengthM,
-                heightM: re.heightM,
-                roomScope: 'exterior',
-              };
-              prtRemoteVehPool.push(slot);
-            } else {
-              slot.id = re.id;
-              slot.x = re.x;
-              slot.y = re.y;
-              slot.z = re.z;
-              slot.radiusM = re.radiusM;
-              slot.halfWidthM = re.halfWidthM;
-              slot.halfLengthM = re.halfLengthM;
-              slot.heightM = re.heightM;
-              slot.roomScope = 'exterior';
-            }
-            prtRemoteVehsCache.push(slot);
-            vehIdx += 1;
-          } else if (re.kind === 'player-ped') {
-            let slot = prtRemotePedPool[pedIdx];
-            if (!slot) {
-              slot = {
-                id: re.id,
-                x: re.x,
-                y: re.y,
-                z: re.z,
-                radiusM: re.radiusM,
-                heightM: re.heightM,
-                roomScope: 'exterior',
-              };
-              prtRemotePedPool.push(slot);
-            } else {
-              slot.id = re.id;
-              slot.x = re.x;
-              slot.y = re.y;
-              slot.z = re.z;
-              slot.radiusM = re.radiusM;
-              slot.heightM = re.heightM;
-              slot.roomScope = 'exterior';
-            }
-            prtRemotePedsCache.push(slot);
-            pedIdx += 1;
-          }
-        }
-      }
-
-      prtContextPeds.length = 0;
-      prtContextVehs.length = 0;
       const localLoc = existingLocalLoc ?? locatePlayerInWorld(playerState.x, playerState.y, playerState.z);
       const localRoomScope =
         localLoc.insideBuilding && localLoc.roomId ? localLoc.roomId : 'exterior';
-      if (localRoomScope === 'exterior') {
-        if (worldFormState.form === 'vehicle' && !worldFormState.transition) {
-          prtLocalVehObstacle.x = playerState.x;
-          prtLocalVehObstacle.y = playerState.y;
-          prtLocalVehObstacle.z = playerState.z;
-          prtContextVehs.push(prtLocalVehObstacle);
-        } else {
-          prtLocalPedObstacle.x = playerState.x;
-          prtLocalPedObstacle.y = playerState.y;
-          prtLocalPedObstacle.z = playerState.z;
-          prtContextPeds.push(prtLocalPedObstacle);
-        }
-      }
-      for (let i = 0; i < prtRemotePedsCache.length; i++) {
-        prtContextPeds.push(prtRemotePedsCache[i]);
-      }
-      for (let i = 0; i < prtRemoteVehsCache.length; i++) {
-        prtContextVehs.push(prtRemoteVehsCache[i]);
-      }
-      return prtStepContextScratch;
+      return prtStepContextBuilder.build({
+        playerX: playerState.x,
+        playerY: playerState.y,
+        playerZ: playerState.z,
+        localIsExterior: localRoomScope === 'exterior',
+        localIsVehicle: worldFormState.form === 'vehicle' && !worldFormState.transition,
+        reuseRemotes,
+        collectRemoteEntities: (px, pz, radiusM, out) =>
+          remoteAvatars.getDynamicEntities(px, pz, radiusM, out),
+      });
     };
     const onServerClock = (ev: Event) => {
       const d = (ev as CustomEvent<{ offsetMs?: number }>).detail;
@@ -1869,15 +1714,10 @@ function SpatialWorldCanvas() {
     const syncCameraDoorMap = () => {
       // Door state mutates in place. Only rebuild the camera lookup when the
       // source registry changes, not on each third-person follow step.
-      if (cameraDoorSource === physicsWorld.doors && cameraDoorMap.size === physicsWorld.doors.length) return;
-      cameraDoorSource = physicsWorld.doors;
-      cameraDoorMap.clear();
-      for (const door of physicsWorld.doors) cameraDoorMap.set(door.id, door);
+      cameraDoorSource = syncDoorLookupMap(cameraDoorSource, physicsWorld.doors, cameraDoorMap);
     };
-    const isCameraColliderSolid = (c: (typeof physicsWorld.colliders)[number]) => {
-      if (c.category === 'curb' || c.category === 'railing' || c.category === 'water') return false;
-      return isColliderActive(c, cameraDoorMap);
-    };
+    const isCameraColliderSolid = (c: (typeof physicsWorld.colliders)[number]) =>
+      isColliderSolidForCamera(c, (col) => isColliderActive(col, cameraDoorMap));
     syncCameraDoorMap();
     let cameraView: CameraViewAngles = createCameraViewAngles(playerState.yaw, playerState.pitch);
     const syncCameraViewToPlayer = () => {
@@ -1938,12 +1778,8 @@ function SpatialWorldCanvas() {
     applyVehicleAppearanceRef.current = (appearance: VehicleAppearance) => {
       hoverVehicle.setAppearance(appearance);
     };
-    const lastPlayerDiagAttrs = new Map<string, string>();
-    const setPlayerDiagAttr = (name: string, value: string) => {
-      if (lastPlayerDiagAttrs.get(name) === value) return;
-      lastPlayerDiagAttrs.set(name, value);
-      container.setAttribute(name, value);
-    };
+    const playerDiagWriter = createDiagAttrWriter(container);
+    const setPlayerDiagAttr = playerDiagWriter.set;
     const updateLocalCharacterVisibility = () => {
       if (settingsRef.current.cameraMode !== 'first-person') {
         isFirstPersonEyeCamActive = false;
@@ -1970,10 +1806,11 @@ function SpatialWorldCanvas() {
         viewModeRef.current === 'district' &&
         cachedSanctuaryLayout !== null;
       const targetForm = getWorldTransformationTargetForm(worldFormState);
-      const vehicleMix = worldFormState.transition
-        ? (worldFormState.transition.direction === 'to-vehicle' ? transformationProgress : 1 - transformationProgress)
-        : targetForm === 'vehicle' ? 1 : 0;
-      const characterMix = 1 - vehicleMix;
+      const { vehicleMix, characterMix } = resolveWorldFormMix({
+        targetForm,
+        transitionDirection: worldFormState.transition?.direction ?? null,
+        progress: transformationProgress,
+      });
       const presentation = resolveLocalPlayerPresentation({
         cameraMode: settingsRef.current.cameraMode,
         initialized: playerInitialized,
@@ -2764,7 +2601,7 @@ function SpatialWorldCanvas() {
 
     function finishChoreographyExit(districtId: MasterplanDistrictId): void {
       placePlayerAtBuildingExterior(districtId);
-      const nextMode = settingsRef.current.cameraMode === 'first-person' ? 'first-person' : 'third-person';
+      const nextMode = resolveBuildingExitCameraMode(settingsRef.current.cameraMode);
       settingsRef.current = { ...settingsRef.current, cameraMode: nextMode };
       cameraOrch.mode = nextMode;
       updateRenderSettings({ cameraMode: nextMode });
@@ -3029,22 +2866,6 @@ function SpatialWorldCanvas() {
         recentEvents: blinkDiagEvents.slice(-24),
       },
     });
-
-    const clampDrawDistance = (
-      requested: 'near' | 'medium' | 'far',
-      maxAllowed: 'near' | 'medium' | 'far',
-    ): 'near' | 'medium' | 'far' => {
-      const order: Record<'near' | 'medium' | 'far', number> = { near: 0, medium: 1, far: 2 };
-      return order[requested] <= order[maxAllowed] ? requested : maxAllowed;
-    };
-
-    const clampCrowdDensity = (
-      requested: 'off' | 'low' | 'medium' | 'high',
-      maxAllowed: 'off' | 'low' | 'medium' | 'high',
-    ): 'off' | 'low' | 'medium' | 'high' => {
-      const order: Record<'off' | 'low' | 'medium' | 'high', number> = { off: 0, low: 1, medium: 2, high: 3 };
-      return order[requested] <= order[maxAllowed] ? requested : maxAllowed;
-    };
 
     const applyLightingPreset = (tod: 'day' | 'evening' | 'night') => {
       const prof = QUALITY_PROFILES[currentQualityProfile];
@@ -3679,20 +3500,7 @@ function SpatialWorldCanvas() {
       const handle = masterplan.displayHandles.get(displayId);
       if (!handle) {
         if (!allowFallback) {
-          outRect.left = 0;
-          outRect.top = 0;
-          outRect.right = 0;
-          outRect.bottom = 0;
-          outRect.width = 0;
-          outRect.height = 0;
-          outRect.centerX = 0;
-          outRect.centerY = 0;
-          outRect.visibleCornerCount = 0;
-          outRect.offscreen = true;
-          outRect.behindCamera = false;
-          outRect.clamped = false;
-          outRect.valid = false;
-          return outRect;
+          return resetProjectedRect(outRect);
         }
         return computeFallbackPortalRect(vp, outRect);
       }
@@ -3747,11 +3555,18 @@ function SpatialWorldCanvas() {
         }
         projVec.set(rData.anchorWorld.x, rData.anchorWorld.y, rData.anchorWorld.z);
         projVec.project(camera);
-        const inFront = projVec.z >= -1 && projVec.z <= 1;
         const sx = (projVec.x * 0.5 + 0.5) * cw;
         const sy = (-projVec.y * 0.5 + 0.5) * ch;
-        const onScreen = sx > 44 && sx < cw - 44 && sy > 110 && sy < ch - 190;
-        if (inFront && onScreen) {
+        const bounds = evaluateProjectedLabelBounds({
+          ndcZ: projVec.z,
+          screenX: sx,
+          screenY: sy,
+          minX: 44,
+          maxX: cw - 44,
+          minY: 110,
+          maxY: ch - 190,
+        });
+        if (bounds.visible) {
           rEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
           const isFocusedRegion = focusedRegionRef.current === rId;
           rEl.style.opacity =
@@ -3793,14 +3608,21 @@ function SpatialWorldCanvas() {
         }
         projVec.set(anchor.worldPosition.x, anchor.worldPosition.y, anchor.worldPosition.z);
         projVec.project(camera);
-        const inFront = projVec.z >= -1 && projVec.z <= 1;
         const sx = (projVec.x * 0.5 + 0.5) * cw;
         const sy = (-projVec.y * 0.5 + 0.5) * ch;
         const isInspectorOpen = inInspectorMode && cw >= 1024;
         const rightLimit = isInspectorOpen ? cw - 472 : cw - 52;
-        const overlapsTitlePlate = sx < 470 && sy < 176;
-        const onScreen = sx > 44 && sx < rightLimit && sy > 84 && sy < ch - 84 && !overlapsTitlePlate;
-        if (inFront && onScreen) {
+        const bounds = evaluateProjectedLabelBounds({
+          ndcZ: projVec.z,
+          screenX: sx,
+          screenY: sy,
+          minX: 44,
+          maxX: rightLimit,
+          minY: 84,
+          maxY: ch - 84,
+          excludeTopLeftPlate: { maxX: 470, maxY: 176 },
+        });
+        if (bounds.visible) {
           sEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
           sEl.style.opacity = inInspectorMode ? '0.58' : isSelectedZone ? '1' : '0.88';
           sEl.style.pointerEvents = 'auto';
@@ -6769,15 +6591,13 @@ function SpatialWorldCanvas() {
       contextLossCount += 1;
       lastContextLostAtMs = Date.now();
       const metrics = collectRendererMetrics(renderer);
-      contextLossSnapshot = {
+      contextLossSnapshot = createContextLossSnapshot({
         profile: currentQualityProfile,
         width: renderer.domElement.width,
         height: renderer.domElement.height,
         pixelRatio: renderer.getPixelRatio(),
-        geometries: metrics.geometries,
-        textures: metrics.textures,
-        programs: metrics.programs,
-      };
+        metrics,
+      });
       pushBlinkEvent(
         'webgl-context-lost',
         `profile=${currentQualityProfile} ${metrics.textures}tex ${renderer.domElement.width}x${renderer.domElement.height}`,
@@ -6803,7 +6623,7 @@ function SpatialWorldCanvas() {
 
     const onContextRestored = () => {
       if (disposed) return;
-      if (restoreFailureCount >= 3) {
+      if (shouldFallbackPermanentlyOnRestoreFailure(restoreFailureCount)) {
         glLost = true;
         setContextLost(true);
         setWorldFallback(true);
