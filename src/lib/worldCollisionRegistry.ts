@@ -14,7 +14,6 @@ import {
   OUTER_ARCOLOGIES,
   getMasterplanCenterWorld,
   getMasterplanRoadSegments,
-  type MasterplanDistrictId,
 } from './nocturneMasterplan.ts';
 type MasterplanRoadSegment = ReturnType<typeof getMasterplanRoadSegments>[number];
 import { MEGABUILDING_SPECS } from './nocturneBuildingSpecs.ts';
