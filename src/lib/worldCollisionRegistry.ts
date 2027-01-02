@@ -28,11 +28,14 @@ import {
   SKYBRIDGES,
 } from './nocturneTransit.ts';
 import {
+  BRIDGE_DECK_STANDARD,
   CIVIC_PORTICO_GEOMETRY,
   CIVIC_STREETLIGHT_GEOMETRY,
   CIVIC_PLAZA_LAYOUT,
+  computeBridgeRampTransform,
   civicPlazaLocalToWorld,
   civicPlazaLocalToWorldAABB,
+  getCivicPlazaRoadSetback,
 } from './worldGeometryManifest.ts';
 import {
   invalidatePhysicsWorldCache,
@@ -362,14 +365,6 @@ function getCardinalGateways(): CardinalGatewaySpec[] {
   return gates;
 }
 
-function getSetbackMap(): Map<MasterplanDistrictId, number> {
-  const map = new Map<MasterplanDistrictId, number>();
-  for (const bSpec of MEGABUILDING_SPECS) {
-    map.set(bSpec.districtId, Math.max(bSpec.widthM, bSpec.depthM) * 0.5 + 32);
-  }
-  return map;
-}
-
 export interface TrimmedRoadSegment {
   seg: MasterplanRoadSegment;
   sx: number;
@@ -385,7 +380,10 @@ export interface TrimmedRoadSegment {
 export function getTrimmedRoadSegments(
   segments: readonly MasterplanRoadSegment[] = getMasterplanRoadSegments(),
 ): TrimmedRoadSegment[] {
-  const setbacks = getSetbackMap();
+  // Keep collision and visual road endpoints identical. The renderer clips each
+  // segment against the real oriented building + civic entrance-apron footprint;
+  // the former radius-like setback could leave support decks under visible gaps.
+  const buildingByDistrict = new Map(MEGABUILDING_SPECS.map((spec) => [spec.districtId, spec] as const));
   const out: TrimmedRoadSegment[] = [];
   for (const seg of segments) {
     const fullDx = seg.end.x - seg.start.x;
@@ -394,8 +392,15 @@ export function getTrimmedRoadSegments(
     if (fullLen < 1) continue;
     const ux = fullDx / fullLen;
     const uz = fullDz / fullLen;
-    const trimStart = setbacks.get(seg.from) ?? 72;
-    const trimEnd = setbacks.get(seg.to) ?? 72;
+    const corridorHalfWidthM = seg.widthM * 0.5 + BRIDGE_DECK_STANDARD.sidewalkOuterExtensionM;
+    const fromSpec = buildingByDistrict.get(seg.from);
+    const toSpec = buildingByDistrict.get(seg.to);
+    const trimStart = fromSpec
+      ? getCivicPlazaRoadSetback(fromSpec, seg.end.x, seg.end.z, corridorHalfWidthM)
+      : 72;
+    const trimEnd = toSpec
+      ? getCivicPlazaRoadSetback(toSpec, seg.start.x, seg.start.z, corridorHalfWidthM)
+      : 72;
     const length = fullLen - trimStart - trimEnd;
     if (length < 24) continue;
     out.push({
@@ -1802,8 +1807,34 @@ export function appendMasterplanPhysics(
     const mz = (tr.sz + tr.ez) * 0.5;
     const cosR = Math.cos(tr.angle);
     const sinR = Math.sin(tr.angle);
-    const deckY = 6.0;
+    const deckTopY = BRIDGE_DECK_STANDARD.deckTopY;
+    // The rendered bridge is a raised road slab with two raised pedestrian
+    // sidewalks. Register all three surfaces so walking, driving and camera
+    // support use the same heights and footprints as the visible mesh.
+    pushDeck(world, {
+      id: `${tr.seg.id}:deck`,
+      centerX: mx,
+      centerZ: mz,
+      rotY: tr.angle,
+      halfWidthM: tr.seg.widthM * 0.5,
+      halfLengthM: tr.length * 0.5,
+      startY: deckTopY,
+      endY: deckTopY,
+      surface: 'concrete',
+    });
     for (const side of [-1, 1]) {
+      const sideOffset = side * (tr.seg.widthM * 0.5 + BRIDGE_DECK_STANDARD.sidewalkCenterOffsetM);
+      pushDeck(world, {
+        id: `${tr.seg.id}:sidewalk:${side < 0 ? 'l' : 'r'}`,
+        centerX: mx + sideOffset * cosR,
+        centerZ: mz - sideOffset * sinR,
+        rotY: tr.angle,
+        halfWidthM: BRIDGE_DECK_STANDARD.sidewalkWidthM * 0.5,
+        halfLengthM: tr.length * 0.5,
+        startY: BRIDGE_DECK_STANDARD.deckGroupY + BRIDGE_DECK_STANDARD.sidewalkCenterY + BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5,
+        endY: BRIDGE_DECK_STANDARD.deckGroupY + BRIDGE_DECK_STANDARD.sidewalkCenterY + BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5,
+        surface: 'concrete',
+      });
       const lx = side * (tr.seg.widthM * 0.5 + 3.95);
       pushOBB(world, {
         id: `${tr.seg.id}:parapet:${side < 0 ? 'l' : 'r'}`,
@@ -1814,9 +1845,27 @@ export function appendMasterplanPhysics(
         rotY: tr.angle,
         halfWidthM: 0.14,
         halfDepthM: tr.length * 0.5,
-        minY: deckY + 0.9,
-        maxY: deckY + 2.46,
+        minY: BRIDGE_DECK_STANDARD.deckGroupY + 0.9,
+        maxY: BRIDGE_DECK_STANDARD.deckGroupY + 2.46,
         surface: 'glass',
+      });
+    }
+    // Match the rendered sloped approach ramps at both ends. Their horizontal
+    // run (28 m) differs from the pitched mesh hypotenuse used by Three.js.
+    for (const endDir of [-1, 1] as const) {
+      const ramp = computeBridgeRampTransform(tr.length, endDir);
+      const centerX = mx + sinR * ramp.localZ;
+      const centerZ = mz + cosR * ramp.localZ;
+      pushDeck(world, {
+        id: `${tr.seg.id}:ramp:${endDir < 0 ? 'in' : 'out'}`,
+        centerX,
+        centerZ,
+        rotY: tr.angle,
+        halfWidthM: (tr.seg.widthM + BRIDGE_DECK_STANDARD.sidewalkOuterExtensionM * 2) * 0.5,
+        halfLengthM: BRIDGE_DECK_STANDARD.rampLengthM * 0.5,
+        startY: endDir < 0 ? 0 : deckTopY,
+        endY: endDir < 0 ? deckTopY : 0,
+        surface: 'concrete',
       });
     }
     const pierCount = Math.max(2, Math.floor(tr.length / 90));
