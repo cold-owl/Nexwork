@@ -137,6 +137,8 @@ export interface RealtimeTicketResponse {
   ticket: string;
   expiresAt: string;
   wsPath: string;
+  /** Absolute WS/WSS URL for split frontend/API deployments; preview may omit it. */
+  wsUrl?: string;
   mode: 'durable-objects' | 'preview-memory';
 }
 
