@@ -185,10 +185,14 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
             ('t-2', 'p-1', ?, 'Task Two', 'open', 'high', 'intermediate', ?, ?)`,
   ).run(owner.userId, now, now, owner.userId, now, now);
 
-  // Anon read returns 200 with empty watchedTaskIds
+  // Project dependency graphs are authenticated reads; an active project member can load them.
   const anonDeps = await api(env, 'GET', '/api/projects/alpha-proj/tasks/dependencies');
-  assert.equal(anonDeps.status, 200);
-  assert.deepEqual(anonDeps.json.watchedTaskIds, []);
+  assert.equal(anonDeps.status, 401);
+  const memberDeps = await api(env, 'GET', '/api/projects/alpha-proj/tasks/dependencies', {
+    cookie: member.cookie,
+  });
+  assert.equal(memberDeps.status, 200);
+  assert.deepEqual(memberDeps.json.watchedTaskIds, []);
 
   // Create dependency t-2 depends on t-1
   const addDep = await api(env, 'POST', '/api/projects/alpha-proj/tasks/t-2/dependencies', {
