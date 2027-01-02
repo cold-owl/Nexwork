@@ -424,6 +424,49 @@ test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discover
       },
     });
     assert.equal(validProjectChat.status, 201);
+    const projectConversationId = String(
+      (validProjectChat.json.conversation as { id: string }).id,
+    );
+    const projectConversationMessage = await call(
+      env,
+      `/api/network/conversations/${projectConversationId}/messages`,
+      {
+        method: 'POST',
+        token: alice.token,
+        body: { body: 'Project members only.' },
+      },
+    );
+    assert.equal(projectConversationMessage.status, 201);
+    const projectMessageId = String(
+      (projectConversationMessage.json.message as { id: string }).id,
+    );
+
+    // Removing active project membership must revoke access despite the older DM participant row.
+    db.raw.prepare('DELETE FROM project_members WHERE project_id = ? AND user_id = ?')
+      .run('alice-owned-project', bob.userId);
+    const bobConversationList = await call(env, '/api/network/conversations', { token: bob.token });
+    assert.equal(
+      (bobConversationList.json.conversations as Array<{ id: string }>).some((item) => item.id === projectConversationId),
+      false,
+    );
+    const bobProjectRead = await call(
+      env,
+      `/api/network/conversations/${projectConversationId}/messages`,
+      { token: bob.token },
+    );
+    assert.equal(bobProjectRead.status, 403);
+    const bobProjectSend = await call(
+      env,
+      `/api/network/conversations/${projectConversationId}/messages`,
+      { method: 'POST', token: bob.token, body: { body: 'I should no longer access this room.' } },
+    );
+    assert.equal(bobProjectSend.status, 403);
+    const bobProjectReact = await call(
+      env,
+      `/api/network/messages/${projectMessageId}/react`,
+      { method: 'POST', token: bob.token, body: { emoji: '👍' } },
+    );
+    assert.equal(bobProjectReact.status, 403);
 
     // 7. Spaces, invites, channels, threaded messages, pin, leave
     const spRes = await call(env, '/api/network/spaces', {
