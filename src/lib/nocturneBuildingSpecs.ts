@@ -77,6 +77,15 @@ import {
 
 export type BuildingFacadeSide = 'north' | 'south' | 'east' | 'west';
 
+export const NOCTURNE_ROOF_STANDARD = {
+  perimeterThicknessM: 1.6,
+} as const;
+
+/** Place a roof-mounted feature so its underside rests on the structural roof top. */
+export function getRoofMountedFeatureCenterY(shellHeightM: number, featureThicknessM: number): number {
+  return shellHeightM + NOCTURNE_ROOF_STANDARD.perimeterThicknessM + featureThicknessM * 0.5;
+}
+
 export interface FloorSpec {
   index: number;
   label: string;
@@ -775,7 +784,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
 
   // Roof perimeter panels frame the central skylight. Their bounds are part of
   // this specification so the renderer and overhead collision use identical geometry.
-  const roofThicknessM = 1.6;
+  const roofThicknessM = NOCTURNE_ROOF_STANDARD.perimeterThicknessM;
   const roofCenterY = shellH + roofThicknessM * 0.5;
   const skylightW = atriumW + 4;
   const skylightD = atriumD + 4;
