@@ -612,6 +612,17 @@ test('v4 Achievements, Case Studies, Hiring Pipeline/Privacy/Blocks & Project Co
   });
   assert.equal(badAch.status, 400);
 
+  const credentialedEvidenceUrl = await api(env, 'POST', '/api/achievements', {
+    cookie: dev.cookie,
+    body: {
+      providerId: 'devpost',
+      title: 'Credentialed Evidence URL',
+      externalHandle: 'talentdev',
+      evidenceUrl: 'https://user:password@example.com/evidence',
+    },
+  });
+  assert.equal(credentialedEvidenceUrl.status, 400);
+
   // Admin verifies achievement; non-admin gets 403
   assert.equal((await api(env, 'POST', `/api/admin/achievements/${achId}/verify`, { cookie: dev.cookie })).status, 403);
   const verified = await api(env, 'POST', `/api/admin/achievements/${achId}/verify`, { cookie: admin.cookie });
