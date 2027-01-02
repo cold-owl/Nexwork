@@ -1138,6 +1138,9 @@ export const BRIDGE_DECK_STANDARD = Object.freeze({
   sidewalkCenterY: 0.92,
   sidewalkCenterOffsetM: 2.1,
   sidewalkOuterExtensionM: 4.2,
+  // Keep the bridge luminaire behind the outer sidewalk rail with safe
+  // clearance from both the pedestrian centreline and parapet collider.
+  streetlightOffsetFromRoadEdgeM: 2.95,
   medianStripeHeightM: 0.08,
   medianStripeLocalY: 0.94,
   rampLengthM: 28,
@@ -1152,6 +1155,15 @@ export const BRIDGE_DECK_STANDARD = Object.freeze({
  * Guarantees the ramp TOP surface runs from exactly `worldY = 0.00m` at the
  * ground end to `worldY = BRIDGE_DECK_STANDARD.deckTopY` (6.90m) at the deck end.
  */
+/** World-space top of the rendered raised bridge sidewalk. */
+export function getBridgeSidewalkTopY(): number {
+  return (
+    BRIDGE_DECK_STANDARD.deckGroupY +
+    BRIDGE_DECK_STANDARD.sidewalkCenterY +
+    BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5
+  );
+}
+
 export function computeBridgeRampTransform(
   bridgeLengthM: number,
   endDir: -1 | 1,
