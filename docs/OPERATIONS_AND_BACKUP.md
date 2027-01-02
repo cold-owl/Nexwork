@@ -2,7 +2,7 @@
 
 **Worker:** `draftwork-api`  
 **D1 database configured in repository:** `draftwork-db` (`9cc4c558-81e7-4e24-bd7c-67262d55850f`)  
-**Migration source:** `database/migrations/` (`0001`–`0033`)
+**Migration source:** `database/migrations/` (`0001`–`0034`)
 
 ## 1. State and evidence
 
@@ -13,9 +13,9 @@ Keep these states separate:
 - **Remote D1 state:** the actual `d1_migrations` ledger and schema observed by a read-only remote check.
 - **Deployed runtime state:** the Worker version and bindings currently serving requests.
 
-The in-memory SQLite rehearsal covers all 33 migrations and verifies the expected full schema: 192 tables, 228 indexes, 35 triggers, and zero foreign-key violations. It also checks critical migration invariants, including the row-preserving rebuild in migration 0030. This is a repository/CI validation result, separate from remote production evidence.
+The in-memory SQLite rehearsal covers all 34 migrations and verifies the expected full schema: 192 tables, 228 indexes, 35 triggers, and zero foreign-key violations. It also checks critical migration invariants, including the row-preserving rebuild in migration 0030. This is a repository/CI validation result, separate from remote production evidence.
 
-**Remote production D1 state (verified 2026-12-29):** migration workflow [run #32](https://github.com/cold-owl/Nexwork/actions/runs/52522857909) applied migrations `0026`–`0033` and passed full verification: 33/33 migrations, 192/192 tables, 228/228 indexes, 35/35 triggers, valid migration ledger, and zero foreign-key violations. The subsequent read-only inspection [run #33](https://github.com/cold-owl/Nexwork/actions/runs/52525854149) reported `FULL_SCHEMA_UP_TO_DATE`, zero pending migrations, 192/192 tables inspected for row counts, and zero foreign-key violations. The pre-migration populated-table counts remained present in that inspection.
+**Remote production D1 state (verified 2026-12-29):** migration workflow [run #32](https://github.com/cold-owl/Nexwork/actions/runs/52522857909) applied migrations `0026`–`0033` and passed full verification: 33/33 migrations as of 2026-12-29 (the last documented remote inspection, which predates migration 0034), 192/192 tables, 228/228 indexes, 35/35 triggers, valid migration ledger, and zero foreign-key violations. The subsequent read-only inspection [run #33](https://github.com/cold-owl/Nexwork/actions/runs/52525854149) reported `FULL_SCHEMA_UP_TO_DATE`, zero pending migrations, 192/192 tables inspected for row counts, and zero foreign-key violations. The pre-migration populated-table counts remained present in that inspection. Migration 0034 was added afterward; remote application is not established by this historical check.
 
 This verifies the D1 schema and migration ledger only. It does **not** prove which Worker version is serving traffic, that optional external providers are configured, or that every live UI flow works. Record those as separate deployed-runtime and smoke-test evidence. Do not claim a production deployment unless the corresponding remote deployment result has been observed.
 
@@ -50,6 +50,7 @@ The current economy migration sequence is:
 - `0031_realtime_tickets.sql` — adds short-lived, hashed, single-use realtime WebSocket tickets.
 - `0032_sliding_rate_limit_events.sql` — adds exact rolling-window rate-limit events to correct fixed-window boundary behaviour.
 - `0033_user_personalization.sql` — persists account-scoped Nocturne personalization preferences.
+- `0034_academy_plan_profile_snapshot.sql` — adds a nullable private learner-profile snapshot to each generated Academy plan version.
 
 See `docs/economy/MIGRATION_RUNBOOK.md` for the full preconditions and verification procedure. Never apply remote migrations without explicit approval for the exact environment and operation.
 
