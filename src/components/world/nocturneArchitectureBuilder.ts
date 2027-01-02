@@ -18,6 +18,7 @@ import {
   DRAFTWORK_CAFETERIA_TABLES,
 } from '../../lib/draftworkCafeteria';
 import {
+  CIVIC_PORTICO_GEOMETRY,
   COMMUNITY_THEATRE_GEOMETRY,
   DRAFTWORK_CAFETERIA_ARCH,
   getAtriumFixtureSpecs,
@@ -521,9 +522,9 @@ export function buildEnclosedMegabuildingShell(
 
   // Monumental Cantilevered Entrance Portico Canopy, Flared Piers & Illuminated Signage
   const isEntH = spec.entranceSide === 'north' || spec.entranceSide === 'south';
-  const porticoDepth = 9.5;
-  const porticoWidth = spec.doorWidthM + 10.5;
-  const porticoH = spec.doorHeightM + 3.4;
+  const porticoDepth = CIVIC_PORTICO_GEOMETRY.depthM;
+  const porticoWidth = spec.doorWidthM + CIVIC_PORTICO_GEOMETRY.widthBeyondDoorM;
+  const porticoH = spec.doorHeightM + CIVIC_PORTICO_GEOMETRY.heightBeyondDoorM;
   const porticoGroup = new THREE.Group();
   shellPorticoGroup = porticoGroup;
   if (spec.entranceSide === 'north') {
@@ -579,15 +580,15 @@ export function buildEnclosedMegabuildingShell(
   const bolCapGeo = sharedShellGeos?.bolCapGeo ?? trackGeo(geos, new THREE.CylinderGeometry(0.14, 0.16, 0.09, 16));
 
   for (const sgn of [-1, 1]) {
-    const pierX = sgn * (porticoWidth * 0.5 - 1.1);
-    addScaledBox(porticoGroup, unitBox, 1.56, porticoH + 0.08, 1.56, pal.trim, pierX, porticoH * 0.5, porticoDepth - 1.1, true, true);
-    addScaledBox(porticoGroup, unitBox, 2.24, 0.52, 2.24, mats.highDensityStructural, pierX, 0.26, porticoDepth - 1.1, true, true);
+    const pierX = sgn * (porticoWidth * 0.5 - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM);
+    addScaledBox(porticoGroup, unitBox, 1.56, porticoH + 0.08, 1.56, pal.trim, pierX, porticoH * 0.5, porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM, true, true);
+    addScaledBox(porticoGroup, unitBox, CIVIC_PORTICO_GEOMETRY.pierFootprintM, 0.52, CIVIC_PORTICO_GEOMETRY.pierFootprintM, mats.highDensityStructural, pierX, 0.26, porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM, true, true);
     addScaledBox(porticoGroup, unitBox, 1.88, 0.14, 1.88, mats.polishedMetalTrim, pierX, 0.58, porticoDepth - 1.1, true, false);
     addScaledBox(porticoGroup, unitBox, 0.16, porticoH - 1.2, 0.12, mats.carbonComposite, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.3, false, false);
     addScaledBox(porticoGroup, unitBox, 0.06, porticoH - 1.8, 0.05, pal.accent, pierX, porticoH * 0.5 + 0.22, porticoDepth - 0.24, false, false);
 
-    const bolX = sgn * (spec.doorWidthM * 0.5 + 2.05);
-    const bolZ = porticoDepth + 5.6;
+    const bolX = sgn * (spec.doorWidthM * 0.5 + CIVIC_PORTICO_GEOMETRY.bollardDoorClearanceM);
+    const bolZ = porticoDepth + CIVIC_PORTICO_GEOMETRY.bollardForwardOffsetM;
     const bolBase = new THREE.Mesh(bolBaseGeo, pal.secondary);
     bolBase.position.set(bolX, 0.05, bolZ);
     bolBase.receiveShadow = true;
