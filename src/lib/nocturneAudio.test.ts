@@ -1,11 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AUDIO_MASTER_GAIN_SCALE,
   DEFAULT_AUDIO_PREFS,
+  NocturneAudioEngine,
   getAudioCueCategory,
   normalizeAudioPrefs,
   parseAudioPrefs,
 } from './nocturneAudio.ts';
+
+test('runtime master gain matches the pure audio model target and exposes safe diagnostics', () => {
+  const engine = new NocturneAudioEngine();
+  const diagnostics = engine.getDiagnostics();
+  assert.equal(diagnostics.supported, false);
+  assert.equal(diagnostics.contextState, 'unavailable');
+  assert.equal(diagnostics.enabled, true);
+  assert.equal(diagnostics.targetMasterGain, DEFAULT_AUDIO_PREFS.masterVolume * AUDIO_MASTER_GAIN_SCALE);
+  assert.equal(AUDIO_MASTER_GAIN_SCALE, 0.34);
+  engine.dispose();
+});
 
 test('world audio is enabled by default and remains gesture-gated by the engine', () => {
   const prefs = parseAudioPrefs(null);
