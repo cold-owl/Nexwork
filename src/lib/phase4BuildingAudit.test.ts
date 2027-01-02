@@ -22,7 +22,7 @@ import { ALL_MASTERPLAN_DISTRICT_IDS, DISTRICT_ART_DIRECTION } from './nocturneA
 import { buildDistrictChoreographyPath } from './nocturneChoreography.ts';
 import { getMasterplanCenterWorld, getMasterplanDistrictById } from './nocturneMasterplan.ts';
 import { getTrimmedRoadSegments } from './worldCollisionRegistry.ts';
-import { createInitialPlayerState, stepPlayerPhysics } from './nocturnePhysics.ts';
+import { callElevatorToFloor, createInitialPlayerState, isColliderActive, stepElevators, stepPlayerPhysics } from './nocturnePhysics.ts';
 
 function readProjectFile(relPath: string): string {
   return fs.readFileSync(path.resolve(process.cwd(), relPath), 'utf8');
@@ -678,11 +678,6 @@ test('room front walls retain side panels and upper headers around room and publ
       doorWidthM: building.doorWidthM,
       entranceSide: building.entranceSide,
     });
-    const floorHeightM = building.floors.length > 1
-      ? building.floors[1].elevationY - building.floors[0].elevationY
-      : NOCTURNE_BUILDING_STANDARD.envelope.floorHeightStandardM;
-    const roomPartH = floorHeightM - 0.6;
-
     const generatedRoomIds = new Set(building.compositions.map((composition) => composition.roomId));
     for (const room of building.rooms) {
       // Validate only physical generated room compositions. Fallback atrium labels,
@@ -698,6 +693,12 @@ test('room front walls retain side panels and upper headers around room and publ
       const minZ = room.minZ, maxZ = room.maxZ;
       const width = maxX - minX;
       if (width < 7.5) continue;
+      const floor = building.floors.find((entry) => entry.index === room.floorIndex)!;
+      const nextFloor = building.floors.find((entry) => entry.index === room.floorIndex + 1);
+      const ceilingY = nextFloor
+        ? nextFloor.elevationY - nextFloor.slabThicknessM
+        : building.shellHeightM;
+      const roomPartH = ceilingY - floor.elevationY;
 
       const centerX = (minX + maxX) * 0.5;
       const frontZ = room.doorFacing === 'south' ? maxZ - 0.25 : minZ + 0.25;
@@ -715,7 +716,6 @@ test('room front walls retain side panels and upper headers around room and publ
       const expected = subtractSpanOpeningsFromSpan(minX, maxX, merged, 0.2);
       const sideWalls = building.walls.filter((wall) => wall.id.startsWith(`${room.id}:front:side:`));
       const lintels = building.walls.filter((wall) => wall.id.startsWith(`${room.id}:front:lintel`));
-      const floor = building.floors.find((entry) => entry.index === room.floorIndex)!;
 
       assert.equal(sideWalls.length, expected.length, `${room.id} lost a front-wall side panel`);
       for (let i = 0; i < expected.length; i++) {
@@ -773,6 +773,133 @@ test('room divider walls reach the front-wall plane instead of ending as short f
         `${building.districtId} divider at ${room.id} stops short of its front wall without a public passage`,
       );
     }
+  }
+});
+
+test('front-wall returns close divider junctions without obstructing the public entrance corridor', () => {
+  let checkedReturns = 0;
+  for (const building of MEGABUILDING_SPECS) {
+    const corridor = getBuildingEntranceCorridorBounds({
+      widthM: building.widthM,
+      depthM: building.depthM,
+      atriumWidthM: building.atriumWidthM,
+      atriumDepthM: building.atriumDepthM,
+      doorWidthM: building.doorWidthM,
+      entranceSide: building.entranceSide,
+    });
+    const dividers = building.walls.filter((wall) => wall.id.includes(':div:w'));
+    for (const room of building.rooms) {
+      const returns = building.walls.filter((wall) => wall.id.startsWith(`${room.id}:front:return:`));
+      for (const panel of returns) {
+        checkedReturns += 1;
+        const footprint = {
+          minX: panel.x - panel.w * 0.5,
+          maxX: panel.x + panel.w * 0.5,
+          minZ: panel.z - panel.d * 0.5,
+          maxZ: panel.z + panel.d * 0.5,
+        };
+        const touchesFrontPanel = building.walls.some((wall) =>
+          wall.id.startsWith(`${room.id}:front:side:`) &&
+          intersectsLocalXZBounds(footprint, {
+            minX: wall.x - wall.w * 0.5,
+            maxX: wall.x + wall.w * 0.5,
+            minZ: wall.z - wall.d * 0.5,
+            maxZ: wall.z + wall.d * 0.5,
+          }),
+        );
+        const touchesDivider = dividers.some((wall) =>
+          intersectsLocalXZBounds(footprint, {
+            minX: wall.x - wall.w * 0.5,
+            maxX: wall.x + wall.w * 0.5,
+            minZ: wall.z - wall.d * 0.5,
+            maxZ: wall.z + wall.d * 0.5,
+          }),
+        );
+        assert.ok(touchesFrontPanel, `${building.districtId} ${panel.id} misses its front panel`);
+        assert.ok(touchesDivider, `${building.districtId} ${panel.id} misses the perpendicular divider`);
+        if (room.floorIndex === 0) {
+          assert.equal(
+            intersectsLocalXZBounds(footprint, corridor),
+            false,
+            `${panel.id} intrudes into the ground-floor public corridor`,
+          );
+        }
+      }
+    }
+  }
+  assert.ok(checkedReturns > 0, 'Expected joined divider/front-wall returns across the building set');
+});
+
+test('all buildings have rendered, collidable roof panels and skylight glass', () => {
+  const { physicsWorld } = buildMasterPhysicsWorld();
+  for (const building of MEGABUILDING_SPECS) {
+    const ceilings = building.walls.filter((wall) => wall.kind === 'ceiling');
+    assert.equal(ceilings.length, 5, `${building.districtId} needs four roof panels and one skylight panel`);
+    const roofPanels = ceilings.filter((wall) => wall.id.includes(':ceiling:roof:'));
+    assert.equal(roofPanels.length, 4);
+    const skylight = ceilings.find((wall) => wall.id.endsWith(':ceiling:skylight'));
+    assert.ok(skylight, `${building.districtId} is missing its glass skylight spec`);
+    assert.equal(skylight!.glazed, true);
+    for (const ceiling of ceilings) {
+      const collider = physicsWorld.colliders.find((entry) => entry.id === ceiling.id);
+      assert.ok(collider, `Missing ceiling collider ${ceiling.id}`);
+      assert.equal(collider!.category, 'ceiling');
+      assert.ok(Math.abs(collider!.minY - (ceiling.y - ceiling.h * 0.5)) < 1e-6);
+      assert.ok(Math.abs(collider!.maxY - (ceiling.y + ceiling.h * 0.5)) < 1e-6);
+    }
+    for (const panel of roofPanels) {
+      assert.ok(Math.abs(panel.y - panel.h * 0.5 - building.shellHeightM) < 1e-6);
+    }
+    const topFloor = building.floors[building.floors.length - 1];
+    for (const room of building.rooms.filter((entry) => entry.floorIndex === topFloor.index)) {
+      const cx = (room.minX + room.maxX) * 0.5;
+      const cz = (room.minZ + room.maxZ) * 0.5;
+      const covered = ceilings.some((ceiling) =>
+        cx >= ceiling.x - ceiling.w * 0.5 &&
+        cx <= ceiling.x + ceiling.w * 0.5 &&
+        cz >= ceiling.z - ceiling.d * 0.5 &&
+        cz <= ceiling.z + ceiling.d * 0.5,
+      );
+      assert.ok(covered, `${building.districtId} top-floor room ${room.id} has no roof/skylight coverage`);
+      const roomPartitions = building.walls.filter((wall) =>
+        wall.id.startsWith(`${room.id}:div:w`) ||
+        wall.id.startsWith(`${room.id}:front:side:`) ||
+        wall.id.startsWith(`${room.id}:front:lintel`) ||
+        wall.id.startsWith(`${room.id}:front:return:`)
+      );
+      for (const wall of roomPartitions) {
+        assert.ok(
+          Math.abs(wall.y + wall.h * 0.5 - building.shellHeightM) < 1e-6,
+          `${building.districtId} top-floor partition ${wall.id} stops below the roof`,
+        );
+      }
+    }
+  }
+  const architecture = readProjectFile('src/components/world/nocturneArchitectureBuilder.ts');
+  assert.match(architecture, /ws\.kind === 'ceiling'/);
+  assert.match(architecture, /ws\.glazed \? mats\.structuralGlass : pal\.roof/);
+});
+
+test('elevator shaft landing gates remain closed except at the aligned cabin floor', () => {
+  const { physicsWorld } = buildMasterPhysicsWorld();
+  const doorMap = new Map(physicsWorld.doors.map((door) => [door.id, door]));
+  for (const building of MEGABUILDING_SPECS) {
+    const elevator = physicsWorld.elevators.find((entry) => entry.id === building.elevator.id)!;
+    const gates = physicsWorld.doors.filter((door) => door.elevatorId === elevator.id);
+    assert.equal(gates.length, elevator.floors.length, `${building.districtId} is missing a floor landing gate`);
+    const groundGate = gates.find((door) => door.elevatorFloorIndex === 0)!;
+    const upperGate = gates.find((door) => door.elevatorFloorIndex === 1)!;
+    assert.equal(isColliderActive(groundGate.collider, doorMap), false, 'The docked ground landing must be open');
+    assert.equal(isColliderActive(upperGate.collider, doorMap), true, 'The unused upper landing must be closed');
+
+    assert.equal(callElevatorToFloor(elevator, 1), true);
+    for (let i = 0; i < 240; i++) stepElevators(physicsWorld.elevators, 1 / 60, physicsWorld.doors);
+
+    assert.equal(elevator.currentFloorIndex, 1);
+    assert.ok(upperGate.openProgress >= 0.72, 'The upper landing should open when the cabin arrives');
+    assert.equal(isColliderActive(upperGate.collider, doorMap), false);
+    assert.equal(groundGate.openProgress, 0, 'The previous landing must close after the cabin departs');
+    assert.equal(isColliderActive(groundGate.collider, doorMap), true);
   }
 });
 
