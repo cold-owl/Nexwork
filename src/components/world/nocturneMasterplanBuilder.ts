@@ -3181,6 +3181,17 @@ export function buildNocturneMasterplan(
       const slide = el.doorProgress * 0.85;
       rig.doorLeft.position.z = -0.95 - slide;
       rig.doorRight.position.z = 0.95 + slide;
+      for (const landingDoor of rig.landingDoors) {
+        const stop = el.floors[landingDoor.floorIndex];
+        const docked = Boolean(
+          stop &&
+          el.currentFloorIndex === landingDoor.floorIndex &&
+          Math.abs(el.currentY - stop.elevationY) <= 0.04
+        );
+        const landingSlide = docked ? el.doorProgress * 2.32 : 0;
+        landingDoor.leftLeaf.position.z = landingDoor.baseLeftZ - landingSlide;
+        landingDoor.rightLeaf.position.z = landingDoor.baseRightZ + landingSlide;
+      }
     }
     // Profile-gated occupancy lighting updates at 5 Hz, not on every physics
     // frame. Tiny residual differences are ignored to avoid perpetual material writes.
