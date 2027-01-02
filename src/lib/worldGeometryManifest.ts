@@ -272,6 +272,12 @@ export const CIVIC_STREETLIGHT_GEOMETRY = Object.freeze({
 });
 
 /**
+ * Civic and Park bench backrests extend 0.32m above the declared seat height.
+ * Keep the collision volume tall enough to cover this visible upper section.
+ */
+export const BENCH_BACKREST_TOP_EXTENSION_M = 0.32;
+
+/**
  * Shared layout dimensions for ALL 9 megabuilding civic arrival plazas.
  * Central promenade (`|plazaX| < 7.25`) stays strictly unobstructed so every
  * building spawn walks cleanly straight into its automatic portal doors.
@@ -623,7 +629,7 @@ export function getCivicPlazaLocalBoxes(): PlazaLocalBox[] {
       w: bench.w,
       d: bench.d,
       minY: 0,
-      maxY: bench.h,
+      maxY: bench.h + BENCH_BACKREST_TOP_EXTENSION_M,
       category: 'furniture',
       role: 'solid',
     });
