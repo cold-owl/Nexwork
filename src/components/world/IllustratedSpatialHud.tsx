@@ -855,7 +855,7 @@ export function IllustratedSpatialHud() {
         </nav>
       </header>
 
-      {(showExplorationChrome || showInteriorPanel) && !directoryOpen && !settingsOpen ? (
+      {(showExplorationChrome || showInteriorPanel) && !directoryOpen && !settingsOpen && !inTransit ? (
         <NocturneMiniMap
           orientation={orientation}
           theme={theme}
