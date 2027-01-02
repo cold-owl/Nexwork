@@ -416,7 +416,16 @@ test('all 9 real enclosed megabuildings let a human physically walk from plaza t
   assert.equal(MEGABUILDING_SPECS.length, 9);
   const { physicsWorld, interactables } = buildMasterPhysicsWorld();
   assert.ok(physicsWorld.colliders.length > 200);
-  assert.equal(physicsWorld.doors.length, 9);
+  assert.equal(
+    physicsWorld.doors.filter((door) => door.id.endsWith(':door:main')).length,
+    9,
+    'Each building must retain its main portal door',
+  );
+  assert.equal(
+    physicsWorld.doors.length,
+    9 + MEGABUILDING_SPECS.reduce((sum, building) => sum + building.floors.length, 0),
+    'Door registry must include one safe landing gate per elevator floor',
+  );
   assert.equal(physicsWorld.elevators.length, 9);
   const expectedStairFlights = MEGABUILDING_SPECS.reduce(
     (sum, spec) => sum + Math.max(0, spec.floors.length - 1),
