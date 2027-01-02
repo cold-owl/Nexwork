@@ -153,6 +153,41 @@ async function signWebhookBody(secret: string, body: string): Promise<string> {
   return 'sha256=' + Array.from(sig).map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+test('Worker readiness endpoint matches production smoke contract and fails closed when D1 is unavailable', async () => {
+  const { db, d1 } = createFullMigratedD1();
+  try {
+    const readyResponse = await worker.fetch(
+      new Request('https://api.preview.example/api/health/ready'),
+      makeEnv(d1),
+    );
+    assert.equal(readyResponse.status, 200);
+    assert.equal(readyResponse.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await readyResponse.json(), {
+      status: 'ready',
+      db: true,
+      runtime: 'cloudflare-workers',
+    });
+
+    const unavailableD1 = {
+      prepare() {
+        throw new Error('D1 unavailable');
+      },
+    } as unknown as D1Database;
+    const degradedResponse = await worker.fetch(
+      new Request('https://api.preview.example/api/health/ready'),
+      makeEnv(unavailableD1),
+    );
+    assert.equal(degradedResponse.status, 503);
+    assert.deepEqual(await degradedResponse.json(), {
+      status: 'degraded',
+      db: false,
+      runtime: 'cloudflare-workers',
+    });
+  } finally {
+    db.close();
+  }
+});
+
 test('Worker enforces identity spoofing protection, unauthorized guards, and D1 persistence', async () => {
   resetRateLimiterForTests();
   const { db, d1 } = createFullMigratedD1();

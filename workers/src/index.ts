@@ -324,6 +324,23 @@ async function handleApiRequest(request: Request, env: Env): Promise<Response> {
   // -------------------------------------------------------------------------
   // Health & Config
   // -------------------------------------------------------------------------
+  // Minimal read-only readiness contract used by production smoke checks.
+  // Keep this separate from the richer health/integration diagnostics below.
+  if (pathname === '/api/health/ready' && method === 'GET') {
+    const dbReady = await pingDatabase(env.DB);
+    return jsonResponse(
+      {
+        status: dbReady ? 'ready' : 'degraded',
+        db: dbReady,
+        runtime: 'cloudflare-workers',
+      },
+      dbReady ? 200 : 503,
+      request,
+      env,
+      { noStore: true },
+    );
+  }
+
   if (pathname === '/api/health' && method === 'GET') {
     const d1Ok = await pingDatabase(env.DB);
     const [rateLimitEventsReady, personalizationReady] = await Promise.all([

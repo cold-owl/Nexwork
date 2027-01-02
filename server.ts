@@ -329,6 +329,16 @@ async function startServer() {
   });
 
   // Health and integration readiness
+  app.get('/api/health/ready', (_req, res) => {
+    const ready = store instanceof PreviewStore;
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(ready ? 200 : 503).json({
+      status: ready ? 'ready' : 'degraded',
+      db: ready,
+      runtime: 'preview-express',
+    });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ status: 'ok', runtime: 'preview-express', integrations: getIntegrationStatus() });
