@@ -59,6 +59,7 @@ import {
   parkPlazaLocalToWorld,
 } from './draftworkPark';
 import {
+  BENCH_BACKREST_TOP_EXTENSION_M,
   getBuildingEntranceCorridorBounds,
   intersectsLocalXZBounds,
   normalizeSpanOpenings,
@@ -1503,7 +1504,7 @@ export function buildMasterPhysicsWorld(): {
           minX: wpos.x - halfWorldX,
           maxX: wpos.x + halfWorldX,
           minY: f.baseY,
-          maxY: f.baseY + f.h,
+          maxY: f.baseY + f.h + (f.kind === 'bench' ? BENCH_BACKREST_TOP_EXTENSION_M : 0),
           minZ: wpos.z - halfWorldZ,
           maxZ: wpos.z + halfWorldZ,
         });
