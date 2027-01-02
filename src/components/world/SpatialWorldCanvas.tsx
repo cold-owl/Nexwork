@@ -2648,6 +2648,7 @@ function SpatialWorldCanvas() {
       profile: currentQualityProfile,
       gpuClass,
       cameraMode: settingsRef.current.cameraMode,
+      audio: worldAudio.getDiagnostics(),
       contextLost: glLost,
       contextRestoreCount,
       restoreFailureCount,
