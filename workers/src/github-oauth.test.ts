@@ -14,6 +14,7 @@ import {
 import {
   GITHUB_API_USER_URL,
   GITHUB_MIN_SCOPE_STRING,
+  MAX_GITHUB_RESPONSE_BYTES,
   GITHUB_OAUTH_AUTHORIZE_URL,
   GITHUB_OAUTH_TOKEN_URL,
   PRODUCTION_GITHUB_CALLBACK_URI,
@@ -872,6 +873,26 @@ test('fetchLinkedUserGithubProfile handles success, revoked 401, rate-limited 42
       assert.equal(rateRes.retryAfterSeconds, 120);
     }
 
+    const stalledBodyRes = await fetchLinkedUserGithubProfile(db, user.id, TEST_ENCRYPTION_KEY_BASE64, {
+      timeoutMs: 5,
+      fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
+        start() {
+          // Deliberately never close: the response-header fetch completes, but its body hangs.
+        },
+      }), { status: 200, headers: { 'content-type': 'application/json' } }),
+    });
+    assert.equal(stalledBodyRes.ok, false);
+    assert.equal(stalledBodyRes.code, 'timeout', 'the deadline must remain active until the body is consumed');
+
+    const oversizedBodyRes = await fetchLinkedUserGithubProfile(db, user.id, TEST_ENCRYPTION_KEY_BASE64, {
+      timeoutMs: 1000,
+      fetchImpl: async () => new Response('x'.repeat(MAX_GITHUB_RESPONSE_BYTES + 1), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    });
+    assert.equal(oversizedBodyRes.ok, false);
+    assert.equal(oversizedBodyRes.code, 'api_error', 'oversized upstream responses must fail closed');
     const wrongKeyRes = await fetchLinkedUserGithubProfile(db, user.id, TEST_ENCRYPTION_KEY_HEX);
     assert.equal(wrongKeyRes.ok, false);
     assert.equal(wrongKeyRes.code, 'decrypt_failed');
