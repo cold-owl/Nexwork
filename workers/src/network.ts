@@ -1745,68 +1745,96 @@ async function handleNetworkRouteInner(
     if (myParts.results.length === 0) {
       return jsonResponse({ conversations: [] }, 200, request, env, { noStore: true });
     }
-    const convIds = myParts.results.map((p) => p.conversation_id);
-    const placeholders = convIds.map(() => '?').join(', ');
-    const [convsRes, allPartsRes] = await Promise.all([
-      db
-        .prepare(`SELECT * FROM dm_conversations WHERE id IN (${placeholders}) ORDER BY updated_at DESC`)
-        .bind(...convIds)
-        .all<DmConversationRow>(),
-      db
-        .prepare(`SELECT * FROM dm_participants WHERE conversation_id IN (${placeholders})`)
-        .bind(...convIds)
-        .all<DmParticipantRow>(),
-    ]);
-    const allUserIds = allPartsRes.results.map((p) => p.user_id);
+
+    // SQLite/D1 has a bounded bind-variable budget. Load memberships and message
+    // summaries in small batches, then serialize from maps rather than issuing
+    // two additional queries and a participant-array scan for every conversation.
+    const convIds = [...new Set(myParts.results.map((part) => part.conversation_id))];
+    const convRows: DmConversationRow[] = [];
+    const allParticipantRows: DmParticipantRow[] = [];
+    const lastMessageByConversation = new Map<string, DmMessageRow>();
+    const unreadCountByConversation = new Map<string, number>();
+    const batchSize = 80;
+
+    for (let i = 0; i < convIds.length; i += batchSize) {
+      const chunk = convIds.slice(i, i + batchSize);
+      const placeholders = chunk.map(() => '?').join(', ');
+      const [conversations, participants, lastMessages, unreadCounts] = await Promise.all([
+        db.prepare(
+          `SELECT * FROM dm_conversations
+           WHERE id IN (${placeholders})
+           ORDER BY updated_at DESC`,
+        ).bind(...chunk).all<DmConversationRow>(),
+        db.prepare(
+          `SELECT * FROM dm_participants
+           WHERE conversation_id IN (${placeholders})`,
+        ).bind(...chunk).all<DmParticipantRow>(),
+        db.prepare(
+          `SELECT m.*
+           FROM dm_messages m
+           WHERE m.conversation_id IN (${placeholders})
+             AND m.id = (
+               SELECT latest.id FROM dm_messages latest
+               WHERE latest.conversation_id = m.conversation_id
+               ORDER BY latest.created_at DESC, latest.id DESC
+               LIMIT 1
+             )`,
+        ).bind(...chunk).all<DmMessageRow>(),
+        db.prepare(
+          `SELECT p.conversation_id, COUNT(m.id) AS cnt
+           FROM dm_participants p
+           JOIN dm_messages m
+             ON m.conversation_id = p.conversation_id
+            AND m.sender_id <> ?
+            AND m.is_deleted = 0
+            AND (p.last_read_at IS NULL OR m.created_at > p.last_read_at)
+           WHERE p.user_id = ? AND p.archived = 0
+             AND p.conversation_id IN (${placeholders})
+           GROUP BY p.conversation_id`,
+        ).bind(auth.user.id, auth.user.id, ...chunk).all<{ conversation_id: string; cnt: number }>(),
+      ]);
+      convRows.push(...conversations.results);
+      allParticipantRows.push(...participants.results);
+      for (const message of lastMessages.results) lastMessageByConversation.set(message.conversation_id, message);
+      for (const unread of unreadCounts.results) unreadCountByConversation.set(unread.conversation_id, Number(unread.cnt));
+    }
+
+    convRows.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const allUserIds = allParticipantRows.map((part) => part.user_id);
     const [usersMap, profilesMap] = await Promise.all([
       getUsersByIds(db, allUserIds),
       getProfilesByIds(db, allUserIds),
     ]);
-    const myPartByConv = new Map(myParts.results.map((p) => [p.conversation_id, p]));
-    const convById = new Map(convsRes.results.map((c) => [c.id, c]));
+    const myPartByConv = new Map(myParts.results.map((part) => [part.conversation_id, part]));
+    const participantsByConversation = new Map<string, DmParticipantRow[]>();
+    for (const participant of allParticipantRows) {
+      const bucket = participantsByConversation.get(participant.conversation_id) ?? [];
+      bucket.push(participant);
+      participantsByConversation.set(participant.conversation_id, bucket);
+    }
 
-    const summaries = await Promise.all(
-      convsRes.results.map(async (conv) => {
-        const myPart = myPartByConv.get(conv.id)!;
-        const memberUsers = allPartsRes.results
-          .filter((mp) => mp.conversation_id === conv.id)
-          .map((mp) => serializeMiniUser(usersMap.get(mp.user_id), profilesMap.get(mp.user_id)))
-          .filter(Boolean);
-        const lastMsg = await db
-          .prepare('SELECT body, sender_id, is_deleted, created_at FROM dm_messages WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 1')
-          .bind(conv.id)
-          .first<{ body: string; sender_id: string; is_deleted: number; created_at: string }>();
-        const unreadRow = myPart.last_read_at
-          ? await db
-              .prepare(
-                `SELECT COUNT(*) AS cnt FROM dm_messages
-                 WHERE conversation_id = ? AND sender_id <> ? AND is_deleted = 0 AND created_at > ?`,
-              )
-              .bind(conv.id, auth.user!.id, myPart.last_read_at)
-              .first<{ cnt: number }>()
-          : await db
-              .prepare(
-                `SELECT COUNT(*) AS cnt FROM dm_messages
-                 WHERE conversation_id = ? AND sender_id <> ? AND is_deleted = 0`,
-              )
-              .bind(conv.id, auth.user!.id)
-              .first<{ cnt: number }>();
-        return {
-          ...serializeConversation(convById.get(conv.id)!),
-          muted: myPart.muted === 1,
-          archived: myPart.archived === 1,
-          participants: memberUsers,
-          lastMessage: lastMsg
-            ? {
-                body: lastMsg.is_deleted === 1 ? '[message deleted]' : lastMsg.body,
-                senderId: lastMsg.sender_id,
-                createdAt: lastMsg.created_at,
-              }
-            : null,
-          unreadCount: Number(unreadRow?.cnt ?? 0),
-        };
-      }),
-    );
+    const summaries = convRows.map((conv) => {
+      const myPart = myPartByConv.get(conv.id);
+      if (!myPart) return null;
+      const lastMsg = lastMessageByConversation.get(conv.id);
+      const memberUsers = (participantsByConversation.get(conv.id) ?? [])
+        .map((participant) => serializeMiniUser(usersMap.get(participant.user_id), profilesMap.get(participant.user_id)))
+        .filter(Boolean);
+      return {
+        ...serializeConversation(conv),
+        muted: myPart.muted === 1,
+        archived: myPart.archived === 1,
+        participants: memberUsers,
+        lastMessage: lastMsg
+          ? {
+              body: lastMsg.is_deleted === 1 ? '[message deleted]' : lastMsg.body,
+              senderId: lastMsg.sender_id,
+              createdAt: lastMsg.created_at,
+            }
+          : null,
+        unreadCount: unreadCountByConversation.get(conv.id) ?? 0,
+      };
+    }).filter((summary): summary is NonNullable<typeof summary> => summary !== null);
 
     return jsonResponse({ conversations: summaries }, 200, request, env, { noStore: true });
   }
