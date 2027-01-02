@@ -1844,10 +1844,6 @@ function buildCivicEntrancePlaza(
 
   // Grand stone paving apron extending from portal doors (derived from CIVIC_PLAZA_LAYOUT)
   const { apron, promenade, pavingJointZ, lawnStrips, pools, planters, benches } = CIVIC_PLAZA_LAYOUT;
-  const leftPool = pools.find((pool) => pool.plazaX < 0);
-  const rightPool = pools.find((pool) => pool.plazaX > 0);
-  const leftRippleY = leftPool ? getCivicPlazaWaterSurfaceY(leftPool) : 0.195;
-  const rightRippleY = rightPool ? getCivicPlazaWaterSurfaceY(rightPool) : leftRippleY;
   plazaBatcher.addBox(unitBox, mats.sidewalkStone, spec.widthM + apron.extraWidthM, apron.heightM, apron.depthM, 0, apron.centerY, apron.centerZ, {
     ...parentOpts,
     castShadow: false,
