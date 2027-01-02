@@ -1354,6 +1354,8 @@ export function appendMasterplanPhysics(
     for (const sgn of [-1, 1]) {
       const sideLabel = sgn < 0 ? 'l' : 'r';
       const pierX = sgn * (porticoWidth * 0.5 - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM);
+      // Upper pier stem follows the visible 1.56m square column; the 2.24m
+      // stone plinth is a separate low collider rather than an invisible wall.
       addLocalBoxAsWorldCollider(
         world,
         `${spec.districtId}:portico-pier:${sideLabel}`,
@@ -1364,10 +1366,26 @@ export function appendMasterplanPhysics(
         faceRot,
         pierX,
         porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM,
-        CIVIC_PORTICO_GEOMETRY.pierFootprintM,
-        CIVIC_PORTICO_GEOMETRY.pierFootprintM,
+        CIVIC_PORTICO_GEOMETRY.pierBodyFootprintM,
+        CIVIC_PORTICO_GEOMETRY.pierBodyFootprintM,
         0,
         porticoH + 0.08,
+        'concrete',
+      );
+      addLocalBoxAsWorldCollider(
+        world,
+        `${spec.districtId}:portico-pier-base:${sideLabel}`,
+        'pillar',
+        'solid',
+        spec.worldCenterX + offX,
+        spec.worldCenterZ + offZ,
+        faceRot,
+        pierX,
+        porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM,
+        CIVIC_PORTICO_GEOMETRY.pierBaseFootprintM,
+        CIVIC_PORTICO_GEOMETRY.pierBaseFootprintM,
+        0,
+        CIVIC_PORTICO_GEOMETRY.pierBaseHeightM,
         'concrete',
       );
       const bolLocalX = sgn * (spec.doorWidthM * 0.5 + CIVIC_PORTICO_GEOMETRY.bollardDoorClearanceM);
