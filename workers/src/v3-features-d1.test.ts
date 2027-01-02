@@ -361,6 +361,79 @@ test('D1 v3 routes: community subscriptions, bookmarks, mentorship, organization
     const oppList = await call(env, '/api/opportunities?compensation=paid');
     assert.equal(oppList.status, 200);
     assert.equal((oppList.json.opportunities as Array<unknown>).length, 1);
+
+    // Project owners remain authorized even without a separate project_members row.
+    const opportunityNow = new Date().toISOString();
+    db.raw.prepare(
+      `INSERT INTO projects
+        (id, slug, owner_id, name, short_description, full_description, category,
+         project_type, difficulty, visibility, is_draft, last_activity_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'new_idea', 'beginner', 'unlisted', 1, ?, ?, ?)`,
+    ).run(
+      'draft-opportunity-project',
+      'draft-opportunity-project',
+      aliceId,
+      'Draft Opportunity Project',
+      'Draft project',
+      'This project must not be exposed through the public opportunity feed.',
+      'engineering',
+      opportunityNow,
+      opportunityNow,
+      opportunityNow,
+    );
+
+    const draftProjectOpportunity = await call(env, '/api/opportunities', {
+      method: 'POST',
+      token: aliceToken,
+      body: {
+        projectSlug: 'draft-opportunity-project',
+        title: 'Draft Project Role',
+        roleTitle: 'Private Contributor',
+        compensationType: 'unpaid',
+        description: 'A published opportunity attached to a draft project must remain private.',
+      },
+    });
+    assert.equal(draftProjectOpportunity.status, 201);
+    const draftProjectOpportunityId = String(
+      (draftProjectOpportunity.json.opportunity as Record<string, unknown>).id,
+    );
+
+    const privateOrgRow = db.raw.prepare(
+      'SELECT id FROM organizations WHERE slug = ?',
+    ).get(privSlug) as { id: string };
+    const privateOrgOpportunity = await call(env, '/api/opportunities', {
+      method: 'POST',
+      token: aliceToken,
+      body: {
+        organizationId: privateOrgRow.id,
+        title: 'Private Organization Role',
+        roleTitle: 'Private Engineer',
+        compensationType: 'paid',
+        description: 'A published opportunity attached to a private organization must remain private.',
+      },
+    });
+    assert.equal(privateOrgOpportunity.status, 201);
+
+    const publicOpportunityFeed = await call(env, '/api/opportunities');
+    assert.equal(publicOpportunityFeed.status, 200);
+    const visibleOpportunityIds = (publicOpportunityFeed.json.opportunities as Array<{ id: string }>).map((item) => item.id);
+    assert.equal(visibleOpportunityIds.includes(String((opp.json.opportunity as Record<string, unknown>).id)), true);
+    assert.equal(visibleOpportunityIds.includes(draftProjectOpportunityId), false);
+    assert.equal(
+      visibleOpportunityIds.includes(String((privateOrgOpportunity.json.opportunity as Record<string, unknown>).id)),
+      false,
+    );
+
+    const hiddenOpportunityApplication = await call(
+      env,
+      `/api/opportunities/${draftProjectOpportunityId}/apply`,
+      {
+        method: 'POST',
+        token: bobToken,
+        body: { message: 'I would like to apply.' },
+      },
+    );
+    assert.equal(hiddenOpportunityApplication.status, 404);
   } finally {
     db.close();
   }
