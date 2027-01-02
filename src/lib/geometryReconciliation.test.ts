@@ -72,6 +72,7 @@ function capsuleOverlapsCollider(
 
 describe('Phase 7 — render-to-physics geometry reconciliation', () => {
   it('returns the physical player fully outside every building after an exit across all entrance orientations', () => {
+    const { physicsWorld } = buildMasterPhysicsWorld();
     for (const spec of MEGABUILDING_SPECS) {
       const spawn = getBuildingExteriorExitSpawnWorld(spec.districtId);
       const occupancy = locatePlayerInWorld(spawn.x, spawn.y, spawn.z);
@@ -96,6 +97,23 @@ describe('Phase 7 — render-to-physics geometry reconciliation', () => {
         Math.hypot(outsideX, outsideZ) >= 1.5,
         `${spec.districtId} exit spawn must clear its shell by at least the minimum exit clearance`,
       );
+
+      // The exit point must also be a genuinely free physical spawn, not merely
+      // outside according to the room-membership classifier.
+      let player = createInitialPlayerState(spawn.x, spawn.y, spawn.z, spawn.yaw);
+      for (let frame = 0; frame < 12; frame++) {
+        player = stepPlayerPhysics(
+          player,
+          { moveX: 0, moveZ: 0, run: false },
+          physicsWorld,
+          1 / 60,
+        );
+      }
+      assert.ok(
+        Math.hypot(player.x - spawn.x, player.z - spawn.z) < 0.05,
+        `${spec.districtId} exit spawn must not overlap a wall, bollard, board, or other solid collider`,
+      );
+      assert.equal(player.grounded, true, `${spec.districtId} exit spawn must have ground support`);
     }
   });
 
