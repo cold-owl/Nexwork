@@ -18,6 +18,10 @@ export interface OwnedResourceCounts {
 export interface OwnedAsset {
   readonly id: string;
   readonly estimatedBytes: number;
+  /** Optional explicit CPU heap/staging memory estimate in bytes (defaults to 0.5x estimatedBytes when omitted). */
+  readonly cpuBytes?: number;
+  /** Optional explicit GPU VRAM estimate in bytes (defaults to estimatedBytes when omitted). */
+  readonly gpuBytes?: number;
   readonly resourceCounts: OwnedResourceCounts;
   /** Releases GPU/CPU resources owned exclusively by this asset (must NOT dispose shared kit assets). */
   dispose: () => void;
@@ -40,8 +44,10 @@ export function resolveConcurrentAssetRetainCount(
 export interface AssetCacheBudget {
   /** Maximum number of detached cached interiors retained in memory */
   maxCached: number;
-  /** Soft byte budget across ALL resident (active + cached) owned assets */
+  /** GPU/unified byte budget across ALL resident (active + cached) owned assets */
   maxBudgetBytes: number;
+  /** Optional explicit CPU heap/staging byte budget across ALL resident owned assets */
+  maxCpuBudgetBytes?: number;
   /** Optional minimum seq-ops age after detach before normal-pressure eviction (anti-thrash cooldown) */
   minCachedAgeOps?: number;
 }
@@ -57,6 +63,11 @@ export interface AssetCacheStats {
   cachedCount: number;
   disposedCount: number;
   totalEstimatedBytes: number;
+  totalCpuBytes?: number;
+  totalGpuBytes?: number;
+  peakEstimatedBytes?: number;
+  peakCpuBytes?: number;
+  peakCachedCount?: number;
   activeEstimatedBytes: number;
   cachedEstimatedBytes: number;
   liveGeometries: number;
@@ -104,6 +115,8 @@ export class AssetCacheManager<T extends OwnedAsset> {
   private budget: AssetCacheBudget;
   private seq = 0;
 
+  private static readonly MAX_DISPOSED_HISTORY = 2048;
+
   private builds = 0;
   private rebuilds = 0;
   private cacheHits = 0;
@@ -114,14 +127,46 @@ export class AssetCacheManager<T extends OwnedAsset> {
   private thrashPrevented = 0;
   private skippedProtected = 0;
   private predicateEvictions = 0;
+  private peakEstimatedBytes = 0;
+  private peakCpuBytes = 0;
+  private peakCachedCount = 0;
 
   constructor(budget: AssetCacheBudget, callbacks: AssetCacheCallbacks<T> = {}) {
     this.budget = {
       maxCached: Math.max(0, Math.floor(budget.maxCached)),
       maxBudgetBytes: Math.max(0, Math.floor(budget.maxBudgetBytes)),
+      maxCpuBudgetBytes:
+        typeof budget.maxCpuBudgetBytes === 'number' && Number.isFinite(budget.maxCpuBudgetBytes)
+          ? Math.max(0, Math.floor(budget.maxCpuBudgetBytes))
+          : undefined,
       minCachedAgeOps: Math.max(0, Math.floor(budget.minCachedAgeOps ?? 0)),
     };
     this.callbacks = callbacks;
+  }
+
+  private assetGpuBytes(asset: T): number {
+    return typeof asset.gpuBytes === 'number' ? Math.max(0, asset.gpuBytes) : asset.estimatedBytes;
+  }
+
+  private assetCpuBytes(asset: T): number {
+    return typeof asset.cpuBytes === 'number'
+      ? Math.max(0, asset.cpuBytes)
+      : Math.round(asset.estimatedBytes * 0.5);
+  }
+
+  private recordPeakUsage(): void {
+    let totalBytes = 0;
+    let totalCpu = 0;
+    let cachedCount = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.disposed) continue;
+      totalBytes += entry.asset.estimatedBytes;
+      totalCpu += this.assetCpuBytes(entry.asset);
+      if (entry.refCount === 0) cachedCount += 1;
+    }
+    if (totalBytes > this.peakEstimatedBytes) this.peakEstimatedBytes = totalBytes;
+    if (totalCpu > this.peakCpuBytes) this.peakCpuBytes = totalCpu;
+    if (cachedCount > this.peakCachedCount) this.peakCachedCount = cachedCount;
   }
 
   private safeDispose(entry: CacheEntry<T>): void {
@@ -133,6 +178,10 @@ export class AssetCacheManager<T extends OwnedAsset> {
     entry.state = 'disposed';
     entry.refCount = 0;
     this.disposedCount += 1;
+    if (this.previouslyDisposed.size >= AssetCacheManager.MAX_DISPOSED_HISTORY) {
+      const oldest = this.previouslyDisposed.values().next().value;
+      if (typeof oldest === 'string') this.previouslyDisposed.delete(oldest);
+    }
     this.previouslyDisposed.add(entry.asset.id);
     try {
       entry.asset.dispose();
@@ -145,6 +194,10 @@ export class AssetCacheManager<T extends OwnedAsset> {
     this.budget = {
       maxCached: Math.max(0, Math.floor(next.maxCached)),
       maxBudgetBytes: Math.max(0, Math.floor(next.maxBudgetBytes)),
+      maxCpuBudgetBytes:
+        typeof next.maxCpuBudgetBytes === 'number' && Number.isFinite(next.maxCpuBudgetBytes)
+          ? Math.max(0, Math.floor(next.maxCpuBudgetBytes))
+          : this.budget.maxCpuBudgetBytes,
       minCachedAgeOps: Math.max(0, Math.floor(next.minCachedAgeOps ?? this.budget.minCachedAgeOps ?? 0)),
     };
     return this.evictIfOverBudget();
@@ -308,21 +361,28 @@ export class AssetCacheManager<T extends OwnedAsset> {
     cached.length = 0;
 
     let totalBytes = 0;
+    let totalCpuBytes = 0;
     for (const entry of this.entries.values()) {
       if (entry.disposed) continue;
       totalBytes += entry.asset.estimatedBytes;
+      totalCpuBytes += this.assetCpuBytes(entry.asset);
       if (entry.refCount === 0) cached.push(entry);
     }
 
+    const maxCpu = this.budget.maxCpuBudgetBytes;
+    const isOverCpu = () => typeof maxCpu === 'number' && totalCpuBytes > maxCpu;
     let cachedCount = cached.length;
-    if (cachedCount <= this.budget.maxCached && totalBytes <= this.budget.maxBudgetBytes) {
+    if (cachedCount <= this.budget.maxCached && totalBytes <= this.budget.maxBudgetBytes && !isOverCpu()) {
+      this.recordPeakUsage();
       cached.length = 0;
       return [];
     }
 
     const evictedIds: string[] = [];
     const minAge = this.budget.minCachedAgeOps ?? 0;
-    const hardBytePressure = this.budget.maxBudgetBytes > 0 && totalBytes > this.budget.maxBudgetBytes * 1.25;
+    const hardBytePressure =
+      (this.budget.maxBudgetBytes > 0 && totalBytes > this.budget.maxBudgetBytes * 1.15) ||
+      (typeof maxCpu === 'number' && maxCpu > 0 && totalCpuBytes > maxCpu * 1.15);
     try {
       // Score by LRU order with gentle protection for frequently hit warm assets
       cached.sort((a, b) => {
@@ -334,7 +394,8 @@ export class AssetCacheManager<T extends OwnedAsset> {
       for (const candidate of cached) {
         const overCount = cachedCount > this.budget.maxCached;
         const overBytes = totalBytes > this.budget.maxBudgetBytes;
-        if (!overCount && !overBytes) break;
+        const overCpu = isOverCpu();
+        if (!overCount && !overBytes && !overCpu) break;
         const ageOps = this.seq - candidate.detachedSeq;
         if (minAge > 0 && !hardBytePressure && candidate.detachedSeq > 0 && ageOps < minAge) {
           deferred.push(candidate);
@@ -342,6 +403,7 @@ export class AssetCacheManager<T extends OwnedAsset> {
           continue;
         }
         totalBytes -= candidate.asset.estimatedBytes;
+        totalCpuBytes -= this.assetCpuBytes(candidate.asset);
         cachedCount -= 1;
         evictedIds.push(candidate.asset.id);
         this.callbacks.onEvict?.(candidate.asset);
@@ -349,12 +411,23 @@ export class AssetCacheManager<T extends OwnedAsset> {
         this.safeDispose(candidate);
       }
 
-      // If still strictly over hard maxCached count or byte budget after respecting cooldown,
-      // fall back to evicting the oldest deferred entries so budgets can never leak unbounded.
-      if (hardBytePressure || totalBytes > this.budget.maxBudgetBytes * 1.25) {
+      // Enforce hard CPU/GPU byte budgets (and runaway count > 2x maxCached) on oldest
+      // deferred unreferenced entries, while preserving soft cooldown within byte budgets.
+      if (
+        totalBytes > this.budget.maxBudgetBytes ||
+        isOverCpu() ||
+        cachedCount > this.budget.maxCached * 2
+      ) {
         for (const candidate of deferred) {
-          if (cachedCount <= this.budget.maxCached && totalBytes <= this.budget.maxBudgetBytes) break;
+          if (
+            totalBytes <= this.budget.maxBudgetBytes &&
+            !isOverCpu() &&
+            cachedCount <= Math.max(this.budget.maxCached, this.budget.maxCached * 2)
+          ) {
+            break;
+          }
           totalBytes -= candidate.asset.estimatedBytes;
+          totalCpuBytes -= this.assetCpuBytes(candidate.asset);
           cachedCount -= 1;
           evictedIds.push(candidate.asset.id);
           this.callbacks.onEvict?.(candidate.asset);
@@ -364,6 +437,7 @@ export class AssetCacheManager<T extends OwnedAsset> {
       }
     } finally {
       cached.length = 0;
+      this.recordPeakUsage();
     }
 
     return evictedIds;
@@ -392,6 +466,8 @@ export class AssetCacheManager<T extends OwnedAsset> {
     let cachedCount = 0;
     let activeEstimatedBytes = 0;
     let cachedEstimatedBytes = 0;
+    let totalCpuBytes = 0;
+    let totalGpuBytes = 0;
     let liveGeometries = 0;
     let liveMaterials = 0;
     let liveTextures = 0;
@@ -403,6 +479,8 @@ export class AssetCacheManager<T extends OwnedAsset> {
       liveGeometries += entry.asset.resourceCounts.geometries;
       liveMaterials += entry.asset.resourceCounts.materials;
       liveTextures += entry.asset.resourceCounts.textures;
+      totalCpuBytes += this.assetCpuBytes(entry.asset);
+      totalGpuBytes += this.assetGpuBytes(entry.asset);
       if (entry.refCount > 0) {
         activeCount += 1;
         activeEstimatedBytes += entry.asset.estimatedBytes;
@@ -429,6 +507,11 @@ export class AssetCacheManager<T extends OwnedAsset> {
       cachedCount,
       disposedCount: this.disposedCount,
       totalEstimatedBytes: activeEstimatedBytes + cachedEstimatedBytes,
+      totalCpuBytes,
+      totalGpuBytes,
+      peakEstimatedBytes: this.peakEstimatedBytes,
+      peakCpuBytes: this.peakCpuBytes,
+      peakCachedCount: this.peakCachedCount,
       activeEstimatedBytes,
       cachedEstimatedBytes,
       liveGeometries,

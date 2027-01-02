@@ -97,6 +97,10 @@ export interface WorldAssetStreamingTelemetry {
   inFlightCount: number;
   concurrencyPeak: number;
   maxConcurrency: number;
+  decodeQueueDepth: number;
+  activeDecodes: number;
+  decodePeak: number;
+  maxDecodeConcurrency: number;
   bitmapDecodes: number;
   fallbackDecodes: number;
   districtUnloads: number;
@@ -109,7 +113,10 @@ export interface WorldAssetPipelineSnapshot {
   profileId: QualityProfileId;
   maxGpuBudgetBytes: number;
   residentGpuBytes: number;
+  maxCpuBudgetBytes: number;
+  residentCpuBytes: number;
   utilizationPct: number;
+  cpuUtilizationPct: number;
   maxAnisotropy: number;
   allowMipmaps: boolean;
   decoders: {
@@ -233,8 +240,13 @@ export function classifyMaterialTextureColorSpace(
   return 'linear';
 }
 
+const ESTIMATED_MATERIAL_GPU_BYTES = 4096;
+const ESTIMATED_MATERIAL_CPU_BYTES = 2048;
+
 function measureObject3DGpuBytes(root: THREE.Object3D): {
   bytes: number;
+  cpuBytes: number;
+  materialBytes: number;
   geometries: number;
   materials: number;
   textures: number;
@@ -242,14 +254,16 @@ function measureObject3DGpuBytes(root: THREE.Object3D): {
   const seenGeo = new Set<THREE.BufferGeometry>();
   const seenMat = new Set<THREE.Material>();
   const seenTex = new Set<THREE.Texture>();
-  let bytes = 0;
+  let geoBytes = 0;
+  let texBytes = 0;
+  let matBytes = 0;
 
   root.traverse((obj) => {
     if ('geometry' in obj) {
       const geo = (obj as THREE.Mesh).geometry;
       if (geo && !seenGeo.has(geo)) {
         seenGeo.add(geo);
-        bytes += estimateGeometryBytes(geo);
+        geoBytes += estimateGeometryBytes(geo);
       }
     }
     if ('material' in obj) {
@@ -258,12 +272,13 @@ function measureObject3DGpuBytes(root: THREE.Object3D): {
       for (const m of list) {
         if (!seenMat.has(m)) {
           seenMat.add(m);
+          matBytes += ESTIMATED_MATERIAL_GPU_BYTES;
           for (const value of Object.values(m)) {
             if (value && typeof value === 'object' && (value as THREE.Texture).isTexture === true) {
               const t = value as THREE.Texture;
               if (!seenTex.has(t)) {
                 seenTex.add(t);
-                bytes += estimateTextureBytes(t, 256, 256);
+                texBytes += estimateTextureBytes(t, 256, 256);
               }
             }
           }
@@ -272,8 +287,14 @@ function measureObject3DGpuBytes(root: THREE.Object3D): {
     }
   });
 
+  const bytes = geoBytes + texBytes + matBytes;
+  // JS attribute copies + material metadata + un-closed image sources remain on CPU heap.
+  const cpuBytes = geoBytes + seenMat.size * ESTIMATED_MATERIAL_CPU_BYTES + Math.round(texBytes * 0.25);
+
   return {
     bytes,
+    cpuBytes,
+    materialBytes: matBytes,
     geometries: seenGeo.size,
     materials: seenMat.size,
     textures: seenTex.size,
@@ -578,13 +599,86 @@ const PRIORITY_RANK: Record<AssetLoadPriority, number> = {
   background: 3,
 };
 
-const MAX_CONCURRENCY_BY_PROFILE: Record<QualityProfileId, number> = {
-  mobile: 2,
-  performance: 2,
-  balanced: 4,
-  high: 6,
-  ultra: 6,
-};
+/**
+ * Pure bounded async semaphore used to cap simultaneous CPU/GPU asset decodes
+ * (ImageBitmap, GLTF parse, PMREM bake) so burst loads never stall frames.
+ */
+export interface BoundedAsyncLimiter {
+  run: <T>(fn: () => Promise<T>, signal?: AbortSignal) => Promise<T>;
+  getStats: () => { active: number; queued: number; peak: number; maxConcurrency: number };
+  cancelAll: () => void;
+}
+
+export function createBoundedAsyncLimiter(getMaxConcurrency: () => number): BoundedAsyncLimiter {
+  let active = 0;
+  let peak = 0;
+  const waiters: Array<{ grant: () => void; reject: (err: Error) => void }> = [];
+
+  const maxNow = () => Math.max(1, Math.floor(getMaxConcurrency()));
+
+  const pump = () => {
+    while (active < maxNow() && waiters.length > 0) {
+      const next = waiters.shift()!;
+      active += 1;
+      if (active > peak) peak = active;
+      next.grant();
+    }
+  };
+
+  const acquire = (signal?: AbortSignal): Promise<void> => {
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException('Decode aborted', 'AbortError'));
+    }
+    if (active < maxNow()) {
+      active += 1;
+      if (active > peak) peak = active;
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      const entry = {
+        grant: () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        reject: (err: Error) => {
+          signal?.removeEventListener('abort', onAbort);
+          reject(err);
+        },
+      };
+      const onAbort = () => {
+        const idx = waiters.indexOf(entry);
+        if (idx >= 0) waiters.splice(idx, 1);
+        reject(new DOMException('Decode aborted', 'AbortError'));
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      waiters.push(entry);
+    });
+  };
+
+  return {
+    run: async <T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
+      await acquire(signal);
+      try {
+        return await fn();
+      } finally {
+        active = Math.max(0, active - 1);
+        pump();
+      }
+    },
+    getStats: () => ({
+      active,
+      queued: waiters.length,
+      peak,
+      maxConcurrency: maxNow(),
+    }),
+    cancelAll: () => {
+      const pending = waiters.splice(0, waiters.length);
+      for (const w of pending) {
+        w.reject(new DOMException('Decode limiter disposed', 'AbortError'));
+      }
+    },
+  };
+}
 
 /**
  * Pure helper exposed for unit tests: orders queued tasks by priority rank
@@ -658,10 +752,12 @@ export function createWorldAssetPipeline(
   // Priority-ordered concurrency-limited loading queue
   interface QueuedLoadTask {
     id: string;
+    spec: WorldLocalAssetSpec;
+    retain: boolean;
     priority: AssetLoadPriority;
     seq: number;
     start: () => void;
-    cancel: () => void;
+    cancel: (reason?: string) => void;
   }
   const loadQueue: QueuedLoadTask[] = [];
   // Consume from a head cursor instead of Array.shift(), which moves every
@@ -682,7 +778,23 @@ export function createWorldAssetPipeline(
   let loadSamplesCount = 0;
   let loadSamplesTotalMs = 0;
 
-  const getMaxConcurrency = () => MAX_CONCURRENCY_BY_PROFILE[profileId];
+  const getMaxConcurrency = () => ASSET_TIER_BUDGETS[profileId].maxConcurrentLoads;
+  const decodeLimiter = createBoundedAsyncLimiter(() => ASSET_TIER_BUDGETS[profileId].maxConcurrentDecodes);
+
+  const cancelQueuedWhere = (predicate: (task: QueuedLoadTask) => boolean, reason: string): number => {
+    let cancelled = 0;
+    for (let i = loadQueue.length - 1; i >= queueHead; i--) {
+      const task = loadQueue[i];
+      if (!predicate(task)) continue;
+      loadQueue.splice(i, 1);
+      queuedById.delete(task.id);
+      inFlight.delete(task.id);
+      inFlightRetainCounts.delete(task.id);
+      task.cancel(reason);
+      cancelled += 1;
+    }
+    return cancelled;
+  };
 
   const pumpQueue = () => {
     while (!disposed && activeSlotCount < getMaxConcurrency() && queueHead < loadQueue.length) {
@@ -736,6 +848,7 @@ export function createWorldAssetPipeline(
         ASSET_TIER_BUDGETS[profileId].maxResidentModels +
         ASSET_TIER_BUDGETS[profileId].maxResidentTextures,
       maxBudgetBytes: ASSET_TIER_BUDGETS[profileId].maxGpuMemoryBytes,
+      maxCpuBudgetBytes: ASSET_TIER_BUDGETS[profileId].maxCpuMemoryBytes,
       // Brief cooldown shields recently detached interiors/textures from boundary thrashing
       minCachedAgeOps: 2,
     },
@@ -810,11 +923,15 @@ export function createWorldAssetPipeline(
         if (signal.aborted) {
           throw new DOMException('Texture load aborted', 'AbortError');
         }
-        const bitmap = await createImageBitmap(blob, {
-          imageOrientation: 'flipY',
-          premultiplyAlpha: 'none',
-          colorSpaceConversion: 'none',
-        });
+        const bitmap = await decodeLimiter.run(
+          () =>
+            createImageBitmap(blob, {
+              imageOrientation: 'flipY',
+              premultiplyAlpha: 'none',
+              colorSpaceConversion: 'none',
+            }),
+          signal,
+        );
         if (signal.aborted) {
           bitmap.close();
           throw new DOMException('Texture load aborted', 'AbortError');
@@ -893,10 +1010,13 @@ export function createWorldAssetPipeline(
         warmTextureEntries.set(spec.id, trackedTextures);
       }
       const stats = measureObject3DGpuBytes(root);
+      const gpuBytes = Math.max(stats.bytes, 1024);
       return {
         id: spec.id,
         spec,
-        estimatedBytes: Math.max(stats.bytes, 1024),
+        estimatedBytes: gpuBytes,
+        gpuBytes,
+        cpuBytes: Math.max(stats.cpuBytes, 512),
         resourceCounts: {
           geometries: stats.geometries,
           materials: stats.materials,
@@ -918,10 +1038,14 @@ export function createWorldAssetPipeline(
       if (preferred.format === 'ktx2' && ktx2Loader) {
         try {
           assertLocalAssetUrl(preferred.localPath);
-          tex = await awaitAbortableAssetLoad(
-            ktx2Loader.loadAsync(preferred.localPath),
+          tex = await decodeLimiter.run(
+            () =>
+              awaitAbortableAssetLoad(
+                ktx2Loader!.loadAsync(preferred.localPath),
+                signal,
+                disposeTextureSafely,
+              ),
             signal,
-            disposeTextureSafely,
           );
         } catch (error) {
           if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
@@ -968,6 +1092,8 @@ export function createWorldAssetPipeline(
         id: spec.id,
         spec,
         estimatedBytes: estBytes,
+        gpuBytes: estBytes,
+        cpuBytes: Math.round(estBytes * 0.5),
         resourceCounts: { geometries: 0, materials: 0, textures: 1 },
         payload: { kind: 'texture', texture: tex },
         dispose: () => {
@@ -986,18 +1112,25 @@ export function createWorldAssetPipeline(
         disposeTextureSafely(hdrTex);
         throw new DOMException('Environment load aborted', 'AbortError');
       }
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      let envTarget: THREE.WebGLRenderTarget;
-      try {
-        envTarget = pmrem.fromEquirectangular(hdrTex);
-      } finally {
-        hdrTex.dispose();
-        pmrem.dispose();
-      }
+      const envTarget = await decodeLimiter.run(async () => {
+        const pmrem = new THREE.PMREMGenerator(renderer);
+        try {
+          return pmrem.fromEquirectangular(hdrTex);
+        } finally {
+          hdrTex.dispose();
+          pmrem.dispose();
+        }
+      }, signal);
+      const pmremBytes = Math.max(
+        spec.budget.estimatedGpuBytes,
+        (envTarget.width ?? 256) * (envTarget.height ?? 256) * 8,
+      );
       return {
         id: spec.id,
         spec,
-        estimatedBytes: spec.budget.estimatedGpuBytes,
+        estimatedBytes: pmremBytes,
+        gpuBytes: pmremBytes,
+        cpuBytes: Math.round(spec.budget.maxFileBytes * 1.25),
         resourceCounts: { geometries: 0, materials: 0, textures: 1 },
         payload: { kind: 'environment', envTarget },
         dispose: () => {
@@ -1078,11 +1211,14 @@ export function createWorldAssetPipeline(
         inFlightRetainCounts.set(id, (inFlightRetainCounts.get(id) ?? 0) + 1);
       }
       const queued = queuedById.get(id);
-      if (queued && PRIORITY_RANK[priority] < PRIORITY_RANK[queued.priority]) {
-        const queuedIndex = loadQueue.indexOf(queued, queueHead);
-        if (queuedIndex >= 0) loadQueue.splice(queuedIndex, 1);
-        queued.priority = priority;
-        if (queuedIndex >= 0) insertAssetQueueEntry(loadQueue, queued, queueHead);
+      if (queued) {
+        if (retain) queued.retain = true;
+        if (PRIORITY_RANK[priority] < PRIORITY_RANK[queued.priority]) {
+          const queuedIndex = loadQueue.indexOf(queued, queueHead);
+          if (queuedIndex >= 0) loadQueue.splice(queuedIndex, 1);
+          queued.priority = priority;
+          if (queuedIndex >= 0) insertAssetQueueEntry(loadQueue, queued, queueHead);
+        }
       }
       return pending;
     }
@@ -1192,18 +1328,20 @@ export function createWorldAssetPipeline(
 
     const queuedEntry: QueuedLoadTask = {
       id,
+      spec,
+      retain,
       priority,
       seq: ++queueSeq,
       start: () => {
         void runQueuedLoad();
       },
-      cancel: () => {
+      cancel: (reason?: string) => {
         abortedRequests += 1;
         if (meta.status === 'loading') meta.status = 'fallback';
         resolveTask({
           ok: false,
           fallbackKey: spec.proceduralFallback,
-          reason: 'Pipeline disposed while queued',
+          reason: reason ?? 'Pipeline disposed while queued',
           spec,
         });
       },
@@ -1348,9 +1486,16 @@ export function createWorldAssetPipeline(
       });
     }
 
-    // Reclaim unreferenced assets exclusively owned by distant unloaded districts
-    for (const distantId of snapshot.unloadDistrictIds) {
-      unloadDistrict(distantId);
+    // Cancel stale queued speculative preloads and reclaim unreferenced distant district assets
+    if (snapshot.unloadDistrictIds.length > 0) {
+      const unloadSet = new Set(snapshot.unloadDistrictIds);
+      cancelQueuedWhere(
+        (task) => !task.retain && unloadSet.has(task.spec.owner as MasterplanDistrictId),
+        'District unloaded before preload started',
+      );
+      for (const distantId of snapshot.unloadDistrictIds) {
+        unloadDistrict(distantId);
+      }
     }
   };
 
@@ -1364,9 +1509,20 @@ export function createWorldAssetPipeline(
     if (next === profileId) return;
     profileId = next;
     const tier = ASSET_TIER_BUDGETS[profileId];
+
+    // Cancel queued non-retained loads that are no longer allowed under the new tier budget.
+    cancelQueuedWhere(
+      (task) => !task.retain && !checkAssetAgainstTierBudget(task.spec, profileId).allowed,
+      `Cancelled after downgrade to ${profileId}`,
+    );
+
+    // Release cached unreferenced assets excluded by the new tier before tightening budgets.
+    cache.evictPredicate((asset) => !checkAssetAgainstTierBudget(asset.spec, profileId).allowed);
+
     cache.setBudget({
       maxCached: tier.maxResidentModels + tier.maxResidentTextures,
       maxBudgetBytes: tier.maxGpuMemoryBytes,
+      maxCpuBudgetBytes: tier.maxCpuMemoryBytes,
       minCachedAgeOps: 2,
     });
     for (const entries of warmTextureEntries.values()) {
@@ -1387,6 +1543,7 @@ export function createWorldAssetPipeline(
   const getSnapshot = (): WorldAssetPipelineSnapshot => {
     const tier = ASSET_TIER_BUDGETS[profileId];
     const cacheStats = cache.getStats();
+    const decodeStats = decodeLimiter.getStats();
     const counts = {
       total: WORLD_LOCAL_ASSETS.length,
       loaded: 0,
@@ -1428,17 +1585,26 @@ export function createWorldAssetPipeline(
     });
 
     const maxGpuBudgetBytes = tier.maxGpuMemoryBytes;
-    const residentGpuBytes = cacheStats.totalEstimatedBytes;
+    const maxCpuBudgetBytes = tier.maxCpuMemoryBytes;
+    const residentGpuBytes = cacheStats.totalGpuBytes ?? cacheStats.totalEstimatedBytes;
+    const residentCpuBytes = cacheStats.totalCpuBytes ?? Math.round(cacheStats.totalEstimatedBytes * 0.5);
     const utilizationPct =
       maxGpuBudgetBytes > 0
         ? Math.min(100, Math.round((residentGpuBytes / maxGpuBudgetBytes) * 1000) / 10)
+        : 0;
+    const cpuUtilizationPct =
+      maxCpuBudgetBytes > 0
+        ? Math.min(100, Math.round((residentCpuBytes / maxCpuBudgetBytes) * 1000) / 10)
         : 0;
 
     return {
       profileId,
       maxGpuBudgetBytes,
       residentGpuBytes,
+      maxCpuBudgetBytes,
+      residentCpuBytes,
       utilizationPct,
+      cpuUtilizationPct,
       maxAnisotropy: resolveAnisotropyForTier(profileId, maxAnisotropy),
       allowMipmaps: tier.allowMipmaps,
       decoders: {
@@ -1456,6 +1622,10 @@ export function createWorldAssetPipeline(
         inFlightCount: activeSlotCount,
         concurrencyPeak,
         maxConcurrency: getMaxConcurrency(),
+        decodeQueueDepth: decodeStats.queued,
+        activeDecodes: decodeStats.active,
+        decodePeak: decodeStats.peak,
+        maxDecodeConcurrency: decodeStats.maxConcurrency,
         bitmapDecodes,
         fallbackDecodes,
         districtUnloads,
@@ -1472,6 +1642,7 @@ export function createWorldAssetPipeline(
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    decodeLimiter.cancelAll();
     for (const ctrl of activeControllers.values()) {
       ctrl.abort();
     }

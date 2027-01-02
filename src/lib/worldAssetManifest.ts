@@ -151,6 +151,9 @@ export interface AssetTierBudget {
   maxResidentModels: number;
   maxResidentTextures: number;
   maxGpuMemoryBytes: number;
+  maxCpuMemoryBytes: number;
+  maxConcurrentLoads: number;
+  maxConcurrentDecodes: number;
 }
 
 export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
@@ -166,6 +169,9 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     maxResidentModels: 12,
     maxResidentTextures: 64,
     maxGpuMemoryBytes: 32 * 1024 * 1024,
+    maxCpuMemoryBytes: 48 * 1024 * 1024,
+    maxConcurrentLoads: 6,
+    maxConcurrentDecodes: 4,
   },
   high: {
     id: 'high',
@@ -179,6 +185,9 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     maxResidentModels: 8,
     maxResidentTextures: 56,
     maxGpuMemoryBytes: 28 * 1024 * 1024,
+    maxCpuMemoryBytes: 40 * 1024 * 1024,
+    maxConcurrentLoads: 6,
+    maxConcurrentDecodes: 3,
   },
   balanced: {
     id: 'balanced',
@@ -192,6 +201,9 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     maxResidentModels: 6,
     maxResidentTextures: 24,
     maxGpuMemoryBytes: 16 * 1024 * 1024,
+    maxCpuMemoryBytes: 24 * 1024 * 1024,
+    maxConcurrentLoads: 4,
+    maxConcurrentDecodes: 2,
   },
   performance: {
     id: 'performance',
@@ -205,6 +217,9 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     maxResidentModels: 3,
     maxResidentTextures: 8,
     maxGpuMemoryBytes: 8 * 1024 * 1024,
+    maxCpuMemoryBytes: 12 * 1024 * 1024,
+    maxConcurrentLoads: 2,
+    maxConcurrentDecodes: 2,
   },
   mobile: {
     id: 'mobile',
@@ -218,6 +233,9 @@ export const ASSET_TIER_BUDGETS: Record<QualityProfileId, AssetTierBudget> = {
     maxResidentModels: 0,
     maxResidentTextures: 0,
     maxGpuMemoryBytes: 4 * 1024 * 1024,
+    maxCpuMemoryBytes: 8 * 1024 * 1024,
+    maxConcurrentLoads: 2,
+    maxConcurrentDecodes: 1,
   },
 };
 

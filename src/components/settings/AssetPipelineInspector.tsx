@@ -52,7 +52,10 @@ function buildStaticManifestSnapshot(): WorldAssetPipelineSnapshot {
     profileId: 'balanced',
     maxGpuBudgetBytes: ASSET_TIER_BUDGETS.balanced.maxGpuMemoryBytes,
     residentGpuBytes: 0,
+    maxCpuBudgetBytes: ASSET_TIER_BUDGETS.balanced.maxCpuMemoryBytes,
+    residentCpuBytes: 0,
     utilizationPct: 0,
+    cpuUtilizationPct: 0,
     maxAnisotropy: ASSET_TIER_BUDGETS.balanced.maxAnisotropy,
     allowMipmaps: ASSET_TIER_BUDGETS.balanced.allowMipmaps,
     decoders: {

@@ -11,6 +11,7 @@ import {
 } from '../../lib/nocturneMasterplan';
 import {
   NocturneWorldStreamer,
+  type ExternalMemoryUsage,
   type LodLevel,
   type StreamingSnapshot,
 } from '../../lib/worldStreaming';
@@ -130,6 +131,7 @@ export interface NocturneMasterplanRuntime {
     targetDistrictId?: MasterplanDistrictId | null;
     activeInteriorDistrictId?: MasterplanDistrictId | null;
     profileId: QualityProfileId;
+    externalMemory?: ExternalMemoryUsage;
   }) => StreamingSnapshot;
   animate: (
     timeSec: number,
@@ -3060,6 +3062,9 @@ export function buildNocturneMasterplan(
           }
         }
       },
+      onEvict: (bundle) => {
+        streamer.markAssetDisposed(`district:${bundle.districtId}:interior`);
+      },
     },
   );
 
@@ -3268,6 +3273,8 @@ export function buildNocturneMasterplan(
       invalidatePhysicsWorldCache(options.physicsWorld);
     }
 
+    const interiorStats = interiorCache.getStats();
+    const ext = params.externalMemory;
     const snap = streamer.update({
       cameraX: params.cameraX,
       cameraZ: params.cameraZ,
@@ -3276,6 +3283,14 @@ export function buildNocturneMasterplan(
       targetDistrictId: params.targetDistrictId ?? null,
       profileId: params.profileId,
       tick: tickCounter,
+      externalMemory: {
+        geometryBytes: (ext?.geometryBytes ?? 0) + interiorStats.activeEstimatedBytes,
+        textureBytes: ext?.textureBytes ?? 0,
+        materialBytes: ext?.materialBytes ?? 0,
+        renderTargetBytes: ext?.renderTargetBytes ?? 0,
+        cachedAssetBytes: (ext?.cachedAssetBytes ?? 0) + interiorStats.cachedEstimatedBytes,
+        cpuBytes: (ext?.cpuBytes ?? 0) + (interiorStats.totalCpuBytes ?? Math.round(interiorStats.totalEstimatedBytes * 0.5)),
+      },
     });
 
     const interiorActiveIds = new Set<MasterplanDistrictId>();

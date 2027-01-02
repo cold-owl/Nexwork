@@ -729,14 +729,22 @@ export function getMasterplanRoadSegments(): Array<{
 export type QualityProfileId = 'ultra' | 'high' | 'balanced' | 'performance' | 'mobile';
 export type GpuClass = 'discrete' | 'integrated-modern' | 'integrated-low' | 'mobile-gpu' | 'software' | 'unknown';
 
+export type QualityProfileDeviceTier =
+  | 'low-end-laptop'
+  | 'integrated-gpu'
+  | 'mid-range-gpu'
+  | 'desktop-high-end';
+
 export interface QualityProfileConfig {
   id: QualityProfileId;
   label: string;
+  deviceTierLabel: QualityProfileDeviceTier;
   immediateRadiusM: number;
   highRadiusM: number;
   mediumRadiusM: number;
   landmarkRadiusM: number;
   maxConcurrentLoads: number;
+  maxConcurrentDecodes: number;
   maxResidentInteriors: number;
   interiorCacheBudgetMb: number;
   shadowMapSize: number;
@@ -749,18 +757,27 @@ export interface QualityProfileConfig {
   lightingComplexity: 'full' | 'standard' | 'minimal';
   drawDistance: 'far' | 'medium' | 'near';
   crowdDensity: 'high' | 'medium' | 'low' | 'off';
+  /** Legacy unified streaming cache ceiling (MB); maintained for backwards compatibility. */
   cacheBudgetMb: number;
+  /** Explicit CPU heap/staging memory budget (MB) for world geometry, decoded bitmaps, and cached assets. */
+  cpuMemoryBudgetMb: number;
+  /** Explicit GPU VRAM budget (MB) for geometry buffers, textures, materials, and render targets. */
+  gpuMemoryBudgetMb: number;
+  /** Dedicated GPU budget (MB) reserved for render targets (shadow maps, PMREM environment maps, lightmaps). */
+  renderTargetBudgetMb: number;
 }
 
 export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = {
   ultra: {
     id: 'ultra',
     label: 'Ultra',
+    deviceTierLabel: 'desktop-high-end',
     immediateRadiusM: 120,
     highRadiusM: 340,
     mediumRadiusM: 760,
     landmarkRadiusM: 3200,
     maxConcurrentLoads: 8,
+    maxConcurrentDecodes: 4,
     maxResidentInteriors: 4,
     interiorCacheBudgetMb: 128,
     shadowMapSize: 2048,
@@ -773,15 +790,20 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     drawDistance: 'far',
     crowdDensity: 'high',
     cacheBudgetMb: 512,
+    cpuMemoryBudgetMb: 448,
+    gpuMemoryBudgetMb: 448,
+    renderTargetBudgetMb: 64,
   },
   high: {
     id: 'high',
     label: 'High',
+    deviceTierLabel: 'mid-range-gpu',
     immediateRadiusM: 95,
     highRadiusM: 280,
     mediumRadiusM: 640,
     landmarkRadiusM: 2800,
     maxConcurrentLoads: 6,
+    maxConcurrentDecodes: 3,
     maxResidentInteriors: 3,
     interiorCacheBudgetMb: 96,
     shadowMapSize: 2048,
@@ -794,15 +816,20 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     drawDistance: 'far',
     crowdDensity: 'medium',
     cacheBudgetMb: 384,
+    cpuMemoryBudgetMb: 320,
+    gpuMemoryBudgetMb: 320,
+    renderTargetBudgetMb: 48,
   },
   balanced: {
     id: 'balanced',
     label: 'Balanced',
+    deviceTierLabel: 'integrated-gpu',
     immediateRadiusM: 80,
     highRadiusM: 220,
     mediumRadiusM: 520,
     landmarkRadiusM: 2400,
     maxConcurrentLoads: 4,
+    maxConcurrentDecodes: 2,
     maxResidentInteriors: 2,
     interiorCacheBudgetMb: 64,
     shadowMapSize: 1024,
@@ -815,15 +842,20 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     drawDistance: 'medium',
     crowdDensity: 'medium',
     cacheBudgetMb: 256,
+    cpuMemoryBudgetMb: 224,
+    gpuMemoryBudgetMb: 224,
+    renderTargetBudgetMb: 32,
   },
   performance: {
     id: 'performance',
     label: 'Performance',
+    deviceTierLabel: 'integrated-gpu',
     immediateRadiusM: 65,
     highRadiusM: 180,
     mediumRadiusM: 420,
     landmarkRadiusM: 2000,
     maxConcurrentLoads: 3,
+    maxConcurrentDecodes: 2,
     maxResidentInteriors: 1,
     interiorCacheBudgetMb: 36,
     shadowMapSize: 1024,
@@ -836,15 +868,20 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     drawDistance: 'medium',
     crowdDensity: 'low',
     cacheBudgetMb: 192,
+    cpuMemoryBudgetMb: 144,
+    gpuMemoryBudgetMb: 144,
+    renderTargetBudgetMb: 20,
   },
   mobile: {
     id: 'mobile',
     label: 'Mobile',
+    deviceTierLabel: 'low-end-laptop',
     immediateRadiusM: 55,
     highRadiusM: 145,
     mediumRadiusM: 340,
     landmarkRadiusM: 1800,
     maxConcurrentLoads: 2,
+    maxConcurrentDecodes: 1,
     maxResidentInteriors: 1,
     interiorCacheBudgetMb: 24,
     shadowMapSize: 512,
@@ -857,6 +894,9 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfileConfig> = 
     drawDistance: 'near',
     crowdDensity: 'low',
     cacheBudgetMb: 128,
+    cpuMemoryBudgetMb: 96,
+    gpuMemoryBudgetMb: 96,
+    renderTargetBudgetMb: 12,
   },
 };
 

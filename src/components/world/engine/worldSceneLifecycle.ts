@@ -129,19 +129,30 @@ export function buildWorldEnvTarget(
 export interface WorldEnvCache {
   getOrBuild: (tod: 'day' | 'evening' | 'night') => THREE.WebGLRenderTarget;
   getCachedModes: () => Array<'day' | 'evening' | 'night'>;
-  getStats: () => { hits: number; builds: number; cachedCount: number };
+  getEstimatedBytes: () => number;
+  pruneTo: (keepTod: 'day' | 'evening' | 'night') => number;
+  getStats: () => { hits: number; builds: number; cachedCount: number; estimatedBytes: number; prunedCount: number };
   clear: () => void;
   dispose: () => void;
+}
+
+function estimatePmremTargetBytes(target: THREE.WebGLRenderTarget): number {
+  const w = Math.max(1, target.width || 768);
+  const h = Math.max(1, target.height || 1024);
+  // Three.js PMREMGenerator allocates an RGBA HalfFloat atlas (8 bytes/texel).
+  return w * h * 8;
 }
 
 /**
  * Caches up to 3 procedural PMREM environment targets (day/evening/night) so
  * switching lighting moods triggers zero GPU cubemap recompilation stalls.
+ * Call `pruneTo(activeTod)` on constrained tiers to release unused render targets.
  */
 export function createWorldEnvCache(renderer: THREE.WebGLRenderer): WorldEnvCache {
   const targets = new Map<'day' | 'evening' | 'night', THREE.WebGLRenderTarget>();
   let hits = 0;
   let builds = 0;
+  let prunedCount = 0;
 
   const getOrBuild = (tod: 'day' | 'evening' | 'night'): THREE.WebGLRenderTarget => {
     const existing = targets.get(tod);
@@ -153,6 +164,30 @@ export function createWorldEnvCache(renderer: THREE.WebGLRenderer): WorldEnvCach
     targets.set(tod, built);
     builds += 1;
     return built;
+  };
+
+  const getEstimatedBytes = (): number => {
+    let total = 0;
+    for (const target of targets.values()) {
+      total += estimatePmremTargetBytes(target);
+    }
+    return total;
+  };
+
+  const pruneTo = (keepTod: 'day' | 'evening' | 'night'): number => {
+    let removed = 0;
+    for (const [tod, target] of targets.entries()) {
+      if (tod === keepTod) continue;
+      try {
+        target.dispose();
+      } catch {
+        // Target may belong to a lost WebGL context
+      }
+      targets.delete(tod);
+      removed += 1;
+      prunedCount += 1;
+    }
+    return removed;
   };
 
   const clear = () => {
@@ -169,7 +204,15 @@ export function createWorldEnvCache(renderer: THREE.WebGLRenderer): WorldEnvCach
   return {
     getOrBuild,
     getCachedModes: () => Array.from(targets.keys()),
-    getStats: () => ({ hits, builds, cachedCount: targets.size }),
+    getEstimatedBytes,
+    pruneTo,
+    getStats: () => ({
+      hits,
+      builds,
+      cachedCount: targets.size,
+      estimatedBytes: getEstimatedBytes(),
+      prunedCount,
+    }),
     clear,
     dispose: clear,
   };

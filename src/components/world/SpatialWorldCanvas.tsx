@@ -2453,6 +2453,8 @@ function SpatialWorldCanvas() {
       const vx = cameraVx * (1 - playerVelocityBlend) + playerState.vx * playerVelocityBlend;
       const vz = cameraVz * (1 - playerVelocityBlend) + playerState.vz * playerVelocityBlend;
 
+      const assetSnap = assetPipeline.getSnapshot();
+      const envBytes = envCache.getEstimatedBytes();
       const streamStart = performance.now();
       const snapshot: StreamingSnapshot = masterplan.updateStreaming({
         cameraX: camera.position.x,
@@ -2463,6 +2465,12 @@ function SpatialWorldCanvas() {
         targetDistrictId: activeMasterplanDistrictId,
         activeInteriorDistrictId,
         profileId: currentQualityProfile,
+        externalMemory: {
+          textureBytes: assetSnap.cacheStats.activeEstimatedBytes,
+          cachedAssetBytes: assetSnap.cacheStats.cachedEstimatedBytes,
+          renderTargetBytes: shadowMapBytes + envBytes,
+          cpuBytes: assetSnap.residentCpuBytes,
+        },
       });
       worldPerf.lastStreamingUpdateMs = performance.now() - streamStart;
       lastStreamingSnapshot = snapshot;
@@ -2636,6 +2644,29 @@ function SpatialWorldCanvas() {
       lifecycle: masterplan.getLifecycleStats(),
       assets: assetPipeline.getSnapshot(),
       streaming: lastStreamingSnapshot,
+      memoryBudget: (() => {
+        const prof = QUALITY_PROFILES[currentQualityProfile];
+        const envStats = envCache.getStats();
+        const assetSnap = assetPipeline.getSnapshot();
+        const interiorStats = masterplan.getLifecycleStats();
+        const rtBytes = shadowMapBytes + envStats.estimatedBytes;
+        return {
+          profile: currentQualityProfile,
+          deviceTierLabel: prof.deviceTierLabel,
+          cpuBudgetMb: prof.cpuMemoryBudgetMb,
+          gpuBudgetMb: prof.gpuMemoryBudgetMb,
+          renderTargetBudgetMb: prof.renderTargetBudgetMb,
+          renderTargetMb: Math.round((rtBytes / (1024 * 1024)) * 100) / 100,
+          shadowMapMb: Math.round((shadowMapBytes / (1024 * 1024)) * 100) / 100,
+          pmremEnvMb: Math.round((envStats.estimatedBytes / (1024 * 1024)) * 100) / 100,
+          pmremPrunedCount: envStats.prunedCount,
+          assetPipelineGpuMb: Math.round((assetSnap.residentGpuBytes / (1024 * 1024)) * 100) / 100,
+          assetPipelineCpuMb: Math.round((assetSnap.residentCpuBytes / (1024 * 1024)) * 100) / 100,
+          interiorCacheGpuMb: Math.round((interiorStats.totalEstimatedBytes / (1024 * 1024)) * 100) / 100,
+          streaming: lastStreamingSnapshot?.memory ?? null,
+          residency: lastStreamingSnapshot?.residency ?? null,
+        };
+      })(),
       localCharacter: (() => {
         const meshStats = inspectRigMeshes(localCharacter.root);
         return {
@@ -2878,6 +2909,10 @@ function SpatialWorldCanvas() {
           const nextEnv = envCache.getOrBuild(tod);
           envTargetTod = tod;
           scene.environment = nextEnv.texture;
+          // Constrained tiers keep only the active PMREM target to avoid 12+ MB idle VRAM retention.
+          if (currentQualityProfile === 'mobile' || currentQualityProfile === 'performance') {
+            envCache.pruneTo(tod);
+          }
         } catch {
           // Retain current valid PMREM target if GPU context is temporarily busy
         }
@@ -3015,6 +3050,9 @@ function SpatialWorldCanvas() {
 
     const syncTexturesForEffectiveTier = (profileId: QualityProfileId) => {
       assetPipeline.setProfile(profileId);
+      if (profileId === 'mobile' || profileId === 'performance') {
+        envCache.pruneTo(envTargetTod);
+      }
       void textureSetBinding.syncForProfile(profileId);
       syncBakedLightmapsForProfile(profileId);
     };
