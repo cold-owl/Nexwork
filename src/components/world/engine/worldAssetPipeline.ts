@@ -51,6 +51,7 @@ import {
   type OwnedAsset,
 } from './assetLifecycle';
 import { createAssetPrepClient, type AssetPrepClient } from './assetPrepWorker';
+import { awaitAbortableAssetLoad } from './abortableAssetLoad';
 import { disposeObject3D, disposeTextureSafely } from './disposal';
 import { estimateGeometryBytes, estimateTextureBytes } from './renderProfile';
 
@@ -836,7 +837,11 @@ export function createWorldAssetPipeline(
     }
 
     fallbackDecodes += 1;
-    return ensureTextureLoader().loadAsync(url);
+    return awaitAbortableAssetLoad(
+      ensureTextureLoader().loadAsync(url),
+      signal,
+      disposeTextureSafely,
+    );
   };
 
   const loadFromDisk = async (
@@ -848,7 +853,11 @@ export function createWorldAssetPipeline(
 
     if (spec.category === 'landmark' || spec.category === 'prop') {
       const loader = ensureGltfLoader();
-      const gltf = await loader.loadAsync(spec.localPath);
+      const gltf = await awaitAbortableAssetLoad(
+        loader.loadAsync(spec.localPath),
+        signal,
+        (lateGltf) => disposeObject3D(lateGltf.scene, { disposeMaterials: true, disposeTextures: true }),
+      );
       if (signal.aborted) {
         disposeObject3D(gltf.scene, { disposeMaterials: true, disposeTextures: true });
         throw new DOMException('Model load aborted', 'AbortError');
@@ -909,8 +918,15 @@ export function createWorldAssetPipeline(
       if (preferred.format === 'ktx2' && ktx2Loader) {
         try {
           assertLocalAssetUrl(preferred.localPath);
-          tex = await ktx2Loader.loadAsync(preferred.localPath);
-        } catch {
+          tex = await awaitAbortableAssetLoad(
+            ktx2Loader.loadAsync(preferred.localPath),
+            signal,
+            disposeTextureSafely,
+          );
+        } catch (error) {
+          if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
+            throw error;
+          }
           tex = await loadRasterTextureNonBlocking(spec.localPath, signal);
         }
       } else if (spec.format === 'ktx2') {
@@ -961,7 +977,15 @@ export function createWorldAssetPipeline(
     }
 
     if (spec.category === 'environment') {
-      const hdrTex = await ensureHdrLoader().loadAsync(spec.localPath);
+      const hdrTex = await awaitAbortableAssetLoad(
+        ensureHdrLoader().loadAsync(spec.localPath),
+        signal,
+        disposeTextureSafely,
+      );
+      if (signal.aborted) {
+        disposeTextureSafely(hdrTex);
+        throw new DOMException('Environment load aborted', 'AbortError');
+      }
       const pmrem = new THREE.PMREMGenerator(renderer);
       let envTarget: THREE.WebGLRenderTarget;
       try {
