@@ -5,6 +5,7 @@
  */
 
 import type { WorldDistrictId } from './spatialWorld';
+import { STREAMING_CELL_SIZE_M, STREAMING_GRID_COLS, STREAMING_GRID_ROWS } from './worldStreaming';
 
 export {
   ASSET_TIER_BUDGETS,
@@ -202,7 +203,7 @@ export const NOCTURNE_ASSET_MANIFEST: ReadonlyArray<NocturneAssetRecord> = [
     role: 'system',
     source: 'procedural-in-repo',
     license: 'First-party project code (all rights reserved; see docs/ASSET_LICENSING_POLICY.md)',
-    resolutionOrScale: '480 cells (100×100m, 24×20 grid) + building sub-cells',
+    resolutionOrScale: `${STREAMING_GRID_COLS * STREAMING_GRID_ROWS} cells (${STREAMING_CELL_SIZE_M}×${STREAMING_CELL_SIZE_M}m, ${STREAMING_GRID_COLS}×${STREAMING_GRID_ROWS} grid) + building sub-cells`,
     notes: 'Proximity bands with 18m hysteresis, predictive velocity vector preloading, ref-counted LRU cache eviction, progressive interior streaming, and 5 adaptive quality profiles.',
   },
   {
