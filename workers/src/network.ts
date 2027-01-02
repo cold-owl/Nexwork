@@ -3211,14 +3211,15 @@ async function handleNetworkRouteInner(
         .prepare("SELECT * FROM network_spaces WHERE visibility = 'public' ORDER BY created_at DESC LIMIT 4")
         .all<SpaceRow>(),
       db
-        .prepare("SELECT id, slug, title, starts_at, timezone, tags_json FROM network_events WHERE status = 'scheduled' ORDER BY starts_at ASC LIMIT 4")
-        .all<{ id: string; slug: string; title: string; starts_at: string; timezone: string; tags_json: string }>(),
+        .prepare("SELECT * FROM network_events WHERE status = 'scheduled' ORDER BY starts_at ASC LIMIT 160")
+        .all<EventRow>(),
       db
         .prepare('SELECT blocker_id, blocked_id FROM network_blocks WHERE blocker_id = ? OR blocked_id = ?')
         .bind(auth.user.id, auth.user.id)
         .all<{ blocker_id: string; blocked_id: string }>(),
     ]);
 
+    const visibleUpcomingEvents = (await filterVisibleNetworkEvents(db, eventsRes.results, auth.user)).slice(0, 4);
     const blockedSet = new Set(blocksRes.results.map((b) => (b.blocker_id === auth.user!.id ? b.blocked_id : b.blocker_id)));
     const otherIds = connsRes.results.map((c) => (c.requester_id === auth.user!.id ? c.recipient_id : c.requester_id));
     const [usersMap, profilesMap] = await Promise.all([getUsersByIds(db, otherIds), getProfilesByIds(db, otherIds)]);
@@ -3272,13 +3273,13 @@ async function handleNetworkRouteInner(
       }),
     );
 
-    const upcomingEvents = eventsRes.results.map((e) => ({
-      id: e.id,
-      slug: e.slug,
-      title: e.title,
-      startsAt: e.starts_at,
-      timezone: e.timezone,
-      tags: safeJsonParse<string[]>(e.tags_json, []),
+    const upcomingEvents = visibleUpcomingEvents.map((event) => ({
+      id: event.id,
+      slug: event.slug,
+      title: event.title,
+      startsAt: event.starts_at,
+      timezone: event.timezone,
+      tags: safeJsonParse<string[]>(event.tags_json, []),
     }));
 
     return jsonResponse(
