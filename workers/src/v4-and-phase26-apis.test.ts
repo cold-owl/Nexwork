@@ -292,7 +292,9 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
   assert.equal(archivedDoc.status, 200, archivedDoc.text);
   assert.ok(archivedDoc.json.doc.archivedAt);
 
-  const visibleDocs = await api(env, 'GET', '/api/projects/alpha-proj/docs');
+  const visibleDocs = await api(env, 'GET', '/api/projects/alpha-proj/docs', {
+    cookie: owner.cookie,
+  });
   assert.equal(visibleDocs.status, 200);
   assert.equal(visibleDocs.json.docs.some((doc: { id: string }) => doc.id === docId), false);
 
@@ -304,7 +306,9 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
   assert.equal(restoredDoc.status, 200, restoredDoc.text);
   assert.equal(restoredDoc.json.doc.archivedAt, null);
 
-  const restoredList = await api(env, 'GET', '/api/projects/alpha-proj/docs');
+  const restoredList = await api(env, 'GET', '/api/projects/alpha-proj/docs', {
+    cookie: member.cookie,
+  });
   assert.equal(restoredList.json.docs.some((doc: { id: string }) => doc.id === docId), true);
 
   const invalidDocUpdate = await api(env, 'PATCH', `/api/projects/alpha-proj/docs/${encodeURIComponent(docId)}`, {
