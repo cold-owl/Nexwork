@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, type ReactNode } from 'react';
-import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from './app/ThemeContext';
 import { AuthProvider } from './app/AuthContext';
 import { PersonalizationProvider } from './app/PersonalizationContext';
@@ -151,6 +151,7 @@ export default function App() {
                   <Routes>
                     <Route path="/" element={<LandingPage />} />
                     <Route path="/discover" element={<DiscoverPage />} />
+                    <Route path="/projects" element={<Navigate to="/discover" replace />} />
                     <Route path="/repositories" element={<RepositoriesPage />} />
                     <Route path="/search" element={<SearchPage />} />
                     <Route path="/roadmap" element={<ObservatoryPage />} />
