@@ -329,6 +329,46 @@ test('Worker enforces identity spoofing protection, unauthorized guards, and D1 
     };
     assert.deepEqual(aliceDraftBody.attachments.map((attachment) => attachment.id), ['attachment-draft-private']);
 
+    // Public project details must not leak pending join-request messages or requested skills.
+    db.prepare(
+      `INSERT INTO project_members
+        (id, project_id, user_id, role, membership_status, request_message, request_skills, joined_at)
+       VALUES (?, ?, ?, 'contributor', 'pending', ?, ?, ?)`,
+    ).run(
+      'pending-public-project-member',
+      'attachment-public-project',
+      bob.userId,
+      'I want to contribute to this private roadmap.',
+      'Confidential skills request',
+      projectNow,
+    );
+    const anonymousProjectDetail = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project'),
+      env,
+    );
+    assert.equal(anonymousProjectDetail.status, 200);
+    const publicProjectBody = (await anonymousProjectDetail.json()) as {
+      project: { members: Array<{ userId: string; requestMessage: string; requestSkills: string }> };
+    };
+    assert.equal(
+      publicProjectBody.project.members.some((member) => member.userId === bob.userId),
+      false,
+      'public visitors must not see other users pending membership requests',
+    );
+    const ownerProjectDetail = await worker.fetch(
+      new Request('https://api.preview.example/api/projects/attachment-public-project', {
+        headers: { authorization: `Bearer ${alice.token}` },
+      }),
+      env,
+    );
+    assert.equal(ownerProjectDetail.status, 200);
+    const ownerProjectBody = (await ownerProjectDetail.json()) as {
+      project: { members: Array<{ userId: string; requestMessage: string; requestSkills: string }> };
+    };
+    const pendingRequest = ownerProjectBody.project.members.find((member) => member.userId === bob.userId);
+    assert.equal(pendingRequest?.requestMessage, 'I want to contribute to this private roadmap.');
+    assert.equal(pendingRequest?.requestSkills, 'Confidential skills request');
+
     // Project knowledge reads require authentication and respect draft-project membership.
     db.prepare(
       `INSERT INTO project_documents
