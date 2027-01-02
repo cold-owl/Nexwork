@@ -453,7 +453,7 @@ test('Worker enforces identity spoofing protection, unauthorized guards, and D1 
     const protectedProjectReadPaths = [
       '/api/projects/attachment-public-project/discussions/reactions',
       '/api/projects/attachment-public-project/onboarding',
-      '/api/projects/attachment-public-project/github',
+      '/api/projects/attachment-public-project/github/link',
       '/api/projects/attachment-public-project/tasks/dependencies',
     ];
     for (const projectReadPath of protectedProjectReadPaths) {
