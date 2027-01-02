@@ -497,9 +497,29 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
       if (disposed) return;
 
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(
-        `${proto}//${window.location.host}${ticketRes.wsPath}?ticket=${encodeURIComponent(ticketRes.ticket)}`,
-      );
+      let socketUrl: URL;
+      try {
+        socketUrl = new URL(
+          ticketRes.wsUrl || `${proto}//${window.location.host}${ticketRes.wsPath}`,
+          window.location.href,
+        );
+        if (
+          (socketUrl.protocol !== 'ws:' && socketUrl.protocol !== 'wss:') ||
+          (window.location.protocol === 'https:' && socketUrl.protocol !== 'wss:') ||
+          socketUrl.username ||
+          socketUrl.password ||
+          socketUrl.pathname !== ticketRes.wsPath
+        ) {
+          throw new Error('Invalid realtime WebSocket endpoint.');
+        }
+        socketUrl.searchParams.set('ticket', ticketRes.ticket);
+      } catch {
+        setStatus('reconnecting');
+        setUnavailableReason('The realtime server returned an invalid WebSocket endpoint.');
+        scheduleReconnect();
+        return;
+      }
+      const ws = new WebSocket(socketUrl.toString());
       socketRef.current = ws;
 
       ws.onopen = () => {
