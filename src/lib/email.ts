@@ -15,6 +15,9 @@
  * - Resend remains preserved as a first-class provider behind the same interface.
  */
 
+import { ResponseBodyTooLargeError, fetchResponseWithTimeout } from './boundedFetch';
+
+export const MAX_EMAIL_PROVIDER_RESPONSE_BYTES = 1024 * 1024;
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 export const PRODUCTION_GMAIL_CALLBACK_URI =
   'https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback';
@@ -476,13 +479,10 @@ async function fetchWithTimeout(
   init: RequestInit,
   timeoutMs: number,
 ): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetchResponseWithTimeout(fetchImpl, url, init, {
+    timeoutMs,
+    maxResponseBytes: MAX_EMAIL_PROVIDER_RESPONSE_BYTES,
+  });
 }
 
 export async function exchangeGmailAuthCode(params: {
@@ -614,11 +614,16 @@ export async function refreshGmailAccessToken(params: {
     return { ok: true, accessToken: data.access_token };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isTooLarge = err instanceof ResponseBodyTooLargeError;
     return {
       ok: false,
       status: isAbort ? 504 : 502,
-      retryable: true,
-      error: isAbort ? 'Gmail token refresh timed out.' : 'Unable to reach Google OAuth token endpoint.',
+      retryable: !isTooLarge,
+      error: isAbort
+        ? 'Gmail token refresh timed out.'
+        : isTooLarge
+          ? 'Google OAuth returned an oversized token response.'
+          : 'Unable to reach Google OAuth token endpoint.',
     };
   }
 }
@@ -690,12 +695,17 @@ async function sendViaGmailOnce(
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isTooLarge = err instanceof ResponseBodyTooLargeError;
     return {
       ok: false,
       provider: 'gmail',
       status: isAbort ? 504 : 502,
-      retryable: true,
-      error: isAbort ? 'Gmail API send timed out.' : 'Unable to reach Gmail API endpoint.',
+      retryable: !isTooLarge,
+      error: isAbort
+        ? 'Gmail API send timed out.'
+        : isTooLarge
+          ? 'Gmail API returned an oversized response.'
+          : 'Unable to reach Gmail API endpoint.',
     };
   }
 }
@@ -750,12 +760,17 @@ async function sendViaResendOnce(
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const isTooLarge = err instanceof ResponseBodyTooLargeError;
     return {
       ok: false,
       provider: 'resend',
       status: isAbort ? 504 : 502,
-      retryable: true,
-      error: isAbort ? 'Resend API send timed out.' : 'Unable to reach Resend API endpoint.',
+      retryable: !isTooLarge,
+      error: isAbort
+        ? 'Resend API send timed out.'
+        : isTooLarge
+          ? 'Resend API returned an oversized response.'
+          : 'Unable to reach Resend API endpoint.',
     };
   }
 }
