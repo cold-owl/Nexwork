@@ -32,7 +32,6 @@ import {
   CIVIC_PORTICO_GEOMETRY,
   CIVIC_STREETLIGHT_GEOMETRY,
   CIVIC_PLAZA_LAYOUT,
-  computeBridgeRampTransform,
   civicPlazaLocalToWorld,
   civicPlazaLocalToWorldAABB,
   getCivicPlazaRoadSetback,
