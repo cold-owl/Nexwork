@@ -1900,6 +1900,8 @@ export function resolveEndpointRoomForUrl(pathname: string, search = ''): Spatia
   if (path === '/contact') return byId('contact');
   if (path === '/admin') return byId('admin');
 
+  if (path === '/projects') return byId('discover');
+
   if (path === '/discover') {
     return view === 'roadmap' ? byId('observatory-roadmap') : byId('discover');
   }
@@ -2003,6 +2005,7 @@ const RECOGNIZED_EXACT_PATHS: ReadonlySet<string> = new Set([
   '/contact',
   '/admin',
   '/discover',
+  '/projects',
   '/projects/create',
   '/extensions',
   '/organizations',
