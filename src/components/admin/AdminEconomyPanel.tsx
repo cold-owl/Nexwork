@@ -31,6 +31,21 @@ interface AdminEconomyOverview {
     weeklyCap: number;
     active: boolean;
   }>;
+  pendingRewards?: Array<{
+    id: string;
+    user_id: string;
+    username?: string | null;
+    policy_key: string;
+    source_system: string;
+    source_event_id: string;
+    proposed_dp: number;
+    reason: string;
+    status: 'pending' | 'approved';
+    reviewed_by_user_id?: string | null;
+    review_note?: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
   rewardEvents?: Array<{
     id: string;
     user_id: string;
@@ -87,6 +102,7 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reconcileResult, setReconcileResult] = useState<string | null>(null);
+  const [reviewingPendingId, setReviewingPendingId] = useState<string | null>(null);
 
   const [adjUsername, setAdjUsername] = useState('');
   const [adjAmount, setAdjAmount] = useState('');
@@ -174,6 +190,38 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
       }
     } catch (err) {
       setReconcileResult(err instanceof Error ? err.message : 'Reconciliation unavailable.');
+    }
+  };
+
+  const handleReviewPending = async (rewardId: string, decision: 'approve' | 'reject') => {
+    setNotice(null);
+    setReviewingPendingId(rewardId);
+    try {
+      const res = await apiRequest<{ status?: string; entry?: { amount: number } }>(
+        `/api/admin/economy/pending/${encodeURIComponent(rewardId)}/review`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            decision,
+            note: decision === 'approve' ? 'Reviewed in Admin Economy Control Center.' : 'Rejected in Admin Economy Control Center.',
+          }),
+        },
+      );
+      if (decision === 'approve') {
+        setNotice(
+          res.status === 'issued'
+            ? `Pending reward ${rewardId} issued (${res.entry?.amount ?? 0} DP).`
+            : `Pending reward ${rewardId} approval resumed.`,
+        );
+      } else {
+        setNotice(`Pending reward ${rewardId} rejected.`);
+      }
+      await load();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Pending reward review failed.');
+      await load();
+    } finally {
+      setReviewingPendingId(null);
     }
   };
 
@@ -333,6 +381,68 @@ export function AdminEconomyPanel({ isAdmin }: { isAdmin: boolean }) {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          <section className="border-b border-line py-4 space-y-3">
+            <h3 className="text-sm font-semibold text-ink">
+              Pending DP review queue ({(data.pendingRewards ?? []).length})
+            </h3>
+            <p className="text-xs text-ink-secondary">
+              Review new reward requests or resume an approval that was interrupted before its ledger entry and issued status were both finalized. Approved rewards stay locked to their original reviewer; platform admins can recover them.
+            </p>
+            {(data.pendingRewards ?? []).length === 0 ? (
+              <p className="text-xs text-ink-muted">No pending or interrupted approvals.</p>
+            ) : (
+              <div className="divide-y divide-line text-xs">
+                {(data.pendingRewards ?? []).map((reward) => (
+                  <div key={reward.id} className="py-3 flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="font-mono text-ink">{reward.username ? `@${reward.username}` : reward.user_id}</span>
+                        <span className="font-mono text-ink-secondary">{reward.proposed_dp} DP</span>
+                        <span className="font-mono text-ink-muted">[{reward.status}]</span>
+                      </div>
+                      <p className="text-ink-secondary">{reward.reason}</p>
+                      <p className="text-[11px] text-ink-muted">
+                        {reward.source_system} · {reward.policy_key} · {formatShortDate(reward.created_at)}
+                        {reward.reviewed_by_user_id ? ` · reviewed by ${reward.reviewed_by_user_id}` : ''}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {reward.status === 'approved' ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={reviewingPendingId === reward.id}
+                          onClick={() => handleReviewPending(reward.id, 'approve')}
+                        >
+                          Resume approval
+                        </Button>
+                      ) : (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={reviewingPendingId === reward.id}
+                            onClick={() => handleReviewPending(reward.id, 'approve')}
+                          >
+                            Approve
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={reviewingPendingId === reward.id}
+                            onClick={() => handleReviewPending(reward.id, 'reject')}
+                          >
+                            Reject
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
 
           <section className="border-b border-line py-4 space-y-3">
