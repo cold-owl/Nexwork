@@ -1902,7 +1902,7 @@ async function handleNetworkRouteInner(
            AND user_id IN (${participantIds.map(() => '?').join(', ')})`,
       ).bind(projectId, ...participantIds).all<{ user_id: string }>();
       const activeMembers = new Set(memberships.results.map((member) => member.user_id));
-      if (project.owner_id !== auth.user.id) activeMembers.add(project.owner_id);
+      activeMembers.add(project.owner_id);
       const isPlatformManager = auth.user.platform_role === 'admin' || auth.user.platform_role === 'moderator';
       const missingMembership = participantIds.filter((userId) => !activeMembers.has(userId));
       if (missingMembership.length > 0 && !isPlatformManager) {
