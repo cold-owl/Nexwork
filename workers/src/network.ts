@@ -3286,15 +3286,23 @@ async function handleNetworkRouteInner(
     const auth = await requireAuth();
     if (!auth.user) return auth.response;
     const profile = await getProfileForUser(db, auth.user.id);
-    const [connsRes, myPartsRes, mySpacesRes, spacesRes, eventsRes, blocksRes] = await Promise.all([
+    const [connsRes, unreadRes, mySpacesRes, spacesRes, eventsRes, blocksRes] = await Promise.all([
       db
         .prepare("SELECT * FROM network_connections WHERE (requester_id = ? OR recipient_id = ?) AND status IN ('pending', 'accepted') ORDER BY updated_at DESC")
         .bind(auth.user.id, auth.user.id)
         .all<ConnectionRow>(),
-      db
-        .prepare('SELECT conversation_id, last_read_at, archived FROM dm_participants WHERE user_id = ?')
-        .bind(auth.user.id)
-        .all<{ conversation_id: string; last_read_at: string | null; archived: number }>(),
+      db.prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM dm_participants p
+         WHERE p.user_id = ? AND p.archived = 0
+           AND EXISTS (
+             SELECT 1 FROM dm_messages m
+             WHERE m.conversation_id = p.conversation_id
+               AND m.sender_id <> ?
+               AND m.is_deleted = 0
+               AND (p.last_read_at IS NULL OR m.created_at > p.last_read_at)
+           )`,
+      ).bind(auth.user.id, auth.user.id).first<{ cnt: number }>(),
       db
         .prepare("SELECT COUNT(*) AS cnt FROM network_space_members WHERE user_id = ? AND status = 'active'")
         .bind(auth.user.id)
@@ -3333,20 +3341,7 @@ async function handleNetworkRouteInner(
       })
       .filter(Boolean);
 
-    let unreadConversations = 0;
-    for (const part of myPartsRes.results) {
-      if (part.archived === 1) continue;
-      const unread = part.last_read_at
-        ? await db
-            .prepare('SELECT 1 AS ok FROM dm_messages WHERE conversation_id = ? AND sender_id <> ? AND is_deleted = 0 AND created_at > ? LIMIT 1')
-            .bind(part.conversation_id, auth.user.id, part.last_read_at)
-            .first()
-        : await db
-            .prepare('SELECT 1 AS ok FROM dm_messages WHERE conversation_id = ? AND sender_id <> ? AND is_deleted = 0 LIMIT 1')
-            .bind(part.conversation_id, auth.user.id)
-            .first();
-      if (unread) unreadConversations += 1;
-    }
+    const unreadConversations = Number(unreadRes?.cnt ?? 0);
 
     const recommendedSpaces = await Promise.all(
       spacesRes.results.map(async (s) => {
