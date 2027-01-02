@@ -256,7 +256,7 @@ test('atrium pinboards stay outside every public entrance lane and the Academy e
     });
 
     for (const side of [-1, 1]) {
-      const boardX = side * (spec.atriumWidthM * 0.5 - 0.32);
+      const boardX = side * (spec.atriumWidthM * 0.5 - 0.25);
       const footprint = {
         minX: boardX - 0.07,
         maxX: boardX + 0.07,
@@ -267,6 +267,29 @@ test('atrium pinboards stay outside every public entrance lane and the Academy e
         intersectsLocalXZBounds(footprint, corridor),
         false,
         `${spec.districtId} atrium pinboard intersects its ${spec.entranceSide} entrance corridor`,
+      );
+
+      const backing = spec.walls.find((wall) =>
+        wall.id === `${spec.districtId}:atrium:side-board-wall:${side < 0 ? 'west' : 'east'}`,
+      );
+      assert.ok(backing, `${spec.districtId} atrium board is missing its physical backing wall`);
+      assert.equal(backing!.kind, 'partition');
+      assert.equal(backing!.x, side * spec.atriumWidthM * 0.5);
+      assert.equal(backing!.z, boardZ);
+      assert.equal(backing!.d, 5.08);
+      // The rear face of the 0.14m board frame touches the inner face of the 0.36m wall.
+      assert.ok(Math.abs((boardX + side * 0.07) - (backing!.x - side * 0.18)) < 1e-6);
+
+      const backingFootprint = {
+        minX: backing!.x - backing!.w * 0.5,
+        maxX: backing!.x + backing!.w * 0.5,
+        minZ: backing!.z - backing!.d * 0.5,
+        maxZ: backing!.z + backing!.d * 0.5,
+      };
+      assert.equal(
+        intersectsLocalXZBounds(backingFootprint, corridor),
+        false,
+        `${spec.districtId} atrium board backing wall blocks the ${spec.entranceSide} entrance corridor`,
       );
     }
   }
@@ -531,6 +554,60 @@ test('all nine entrance corridors are clear across walls, pillars, furniture, bo
   }
 });
 
+
+test('ground-floor room door approaches are clear of structural and atrium wayfinding pillars', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const pillarBoxes = [
+      ...building.walls
+        .filter((wall) => wall.kind === 'pillar')
+        .map((wall) => ({
+          id: wall.id,
+          minX: wall.x - wall.w * 0.5,
+          maxX: wall.x + wall.w * 0.5,
+          minZ: wall.z - wall.d * 0.5,
+          maxZ: wall.z + wall.d * 0.5,
+        })),
+      ...getAtriumFixtureLocalBoxes(building.districtId, building.atriumWidthM, building.atriumDepthM)
+        .filter((fixture) => fixture.category === 'pillar')
+        .map((fixture) => ({
+          id: fixture.id,
+          minX: fixture.x - fixture.w * 0.5,
+          maxX: fixture.x + fixture.w * 0.5,
+          minZ: fixture.z - fixture.d * 0.5,
+          maxZ: fixture.z + fixture.d * 0.5,
+        })),
+    ];
+
+    for (const room of building.rooms) {
+      if (room.floorIndex !== 0 || !room.doorFacing ||
+        room.id === 'cn-arrival-atrium' || room.id === 'ac-entrance') continue;
+      const roomWidth = room.maxX - room.minX;
+      const roomDepth = room.maxZ - room.minZ;
+      const centerX = (room.minX + room.maxX) * 0.5;
+      const portalWidth = roomWidth >= 7.5
+        ? Math.min(5.2, Math.max(3.4, roomWidth * 0.44))
+        : 0;
+      if (portalWidth <= 0) continue;
+      const northBand = room.doorFacing === 'south';
+      const frontZ = northBand ? room.maxZ - 0.25 : room.minZ + 0.25;
+      const approachDepth = Math.min(5.0, Math.max(3.0, roomDepth * 0.38));
+      const approach = {
+        minX: centerX - portalWidth * 0.5 - 0.45,
+        maxX: centerX + portalWidth * 0.5 + 0.45,
+        minZ: northBand ? frontZ - approachDepth : frontZ - 0.3,
+        maxZ: northBand ? frontZ + 0.3 : frontZ + approachDepth,
+      };
+      for (const pillar of pillarBoxes) {
+        assert.equal(
+          intersectsLocalXZBounds(pillar, approach),
+          false,
+          `${building.districtId} pillar ${pillar.id} blocks ${room.id}'s doorway approach`,
+        );
+      }
+    }
+  }
+});
+
 test('doors and elevators advance exactly once in walking physics and once in orbit physics', () => {
   const physics = readProjectFile('src/lib/nocturnePhysics.ts');
   const canvas = readProjectFile('src/components/world/SpatialWorldCanvas.tsx');
@@ -655,6 +732,46 @@ test('room front walls retain side panels and upper headers around room and publ
         assert.ok(lintel.y - lintel.h * 0.5 >= floor.elevationY + 3.25 - 1e-6);
         assert.ok(lintel.y + lintel.h * 0.5 <= floor.elevationY + roomPartH + 1e-6);
       }
+    }
+  }
+});
+
+
+test('room divider walls reach the front-wall plane instead of ending as short floating stubs', () => {
+  for (const building of MEGABUILDING_SPECS) {
+    const corridor = getBuildingEntranceCorridorBounds({
+      widthM: building.widthM,
+      depthM: building.depthM,
+      atriumWidthM: building.atriumWidthM,
+      atriumDepthM: building.atriumDepthM,
+      doorWidthM: building.doorWidthM,
+      entranceSide: building.entranceSide,
+    });
+    const generatedRooms = new Set(building.compositions.map((composition) => composition.roomId));
+    for (const room of building.rooms) {
+      if (room.floorIndex !== 0 || !room.doorFacing || !generatedRooms.has(room.id) ||
+        room.id === 'cn-arrival-atrium' || room.id === 'ac-entrance') continue;
+      const dividers = building.walls.filter((wall) => wall.id.startsWith(`${room.id}:div:w`));
+      if (dividers.length === 0) continue;
+
+      const northBand = room.doorFacing === 'south';
+      const frontZ = northBand ? room.maxZ - 0.25 : room.minZ + 0.25;
+      const reachesFront = dividers.some((wall) => {
+        const minZ = wall.z - wall.d * 0.5;
+        const maxZ = wall.z + wall.d * 0.5;
+        return frontZ >= minZ - 0.18 && frontZ <= maxZ + 0.18;
+      });
+      const dividerEnvelope = {
+        minX: Math.min(...dividers.map((wall) => wall.x - wall.w * 0.5)),
+        maxX: Math.max(...dividers.map((wall) => wall.x + wall.w * 0.5)),
+        minZ: room.minZ,
+        maxZ: room.maxZ,
+      };
+      const intentionalPublicPassage = intersectsLocalXZBounds(dividerEnvelope, corridor);
+      assert.ok(
+        reachesFront || intentionalPublicPassage,
+        `${building.districtId} divider at ${room.id} stops short of its front wall without a public passage`,
+      );
     }
   }
 });

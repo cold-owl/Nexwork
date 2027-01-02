@@ -2281,7 +2281,7 @@ export function computeRoomBoundsInBuilding(
   const westWallThicknessM = westWallKind === 'exterior' ? wallThicknessM : 0.36;
   const westWallDepthM = westWallKind === 'exterior'
     ? maxZ - minZ
-    : Math.max(4, (maxZ - minZ) - 1.4);
+    : Math.max(4, (maxZ - minZ) - 0.3);
   const westWallCenterZ = westWallKind === 'exterior'
     ? centerZ
     : isNorthBand

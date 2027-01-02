@@ -1749,8 +1749,9 @@ export function buildMegabuildingInterior(
     addIndoorPlanter(p.x, 0, p.z, p.scale);
   }
 
-  addWallPinboard(-aHalfW + 0.32, 2.25, atriumSideBoardZ, Math.PI * 0.5, 4.6, 2.0);
-  addWallPinboard(aHalfW - 0.32, 2.25, atriumSideBoardZ, -Math.PI * 0.5, 4.6, 2.0);
+  // Board backs now sit flush on the matching physical side-wall panels.
+  addWallPinboard(-aHalfW + 0.25, 2.25, atriumSideBoardZ, Math.PI * 0.5, 4.6, 2.0);
+  addWallPinboard(aHalfW - 0.25, 2.25, atriumSideBoardZ, -Math.PI * 0.5, 4.6, 2.0);
 
   for (const fl of spec.floors) {
     const floorStep = spec.floors[1]?.elevationY ?? 5.2;
@@ -1773,13 +1774,18 @@ export function buildMegabuildingInterior(
       }
     }
 
+    // Slim the four atrium-edge supports and tuck them beside the balustrade.
+    // The former 0.92m square bases sat well inside the walking ring.
+    const atriumClearHalfW = aHalfW + 2.4;
+    const atriumClearHalfD = aHalfD + 2.4;
+    const supportFootprint = 0.64;
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        const px = sx * (aHalfW - 0.25);
-        const pz = sz * (aHalfD - 0.25);
-        batcher.addBox(unitBox, mats.travertine, 0.92, 0.42, 0.92, px, fl.elevationY + 0.21, pz, { receiveShadow: true });
-        batcher.addBox(unitBox, pal.primary, 0.68, floorStep - 0.72, 0.68, px, fl.elevationY + (floorStep - 0.72) * 0.5 + 0.42, pz, { castShadow: true, receiveShadow: true });
-        batcher.addBox(unitBox, mats.bronze, 0.88, 0.28, 0.88, px, fl.elevationY + floorStep - 0.34, pz, { receiveShadow: false });
+        const px = sx * (atriumClearHalfW - supportFootprint * 0.5 - 0.26);
+        const pz = sz * (atriumClearHalfD - supportFootprint * 0.5 - 0.26);
+        batcher.addBox(unitBox, mats.travertine, supportFootprint, 0.34, supportFootprint, px, fl.elevationY + 0.17, pz, { receiveShadow: true });
+        batcher.addBox(unitBox, pal.primary, 0.42, floorStep - 0.72, 0.42, px, fl.elevationY + (floorStep - 0.72) * 0.5 + 0.34, pz, { castShadow: true, receiveShadow: true });
+        batcher.addBox(unitBox, mats.bronze, 0.56, 0.22, 0.56, px, fl.elevationY + floorStep - 0.34, pz, { receiveShadow: false });
       }
     }
 

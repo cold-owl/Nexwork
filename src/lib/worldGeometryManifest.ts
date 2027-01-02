@@ -681,18 +681,20 @@ export function getAtriumFixtureSpecs(
   return {
     wayfindingColumn: {
       id: `${districtId}:atrium:wayfinder-col`,
-      x: -aHalfW + 2.1,
-      z: -aHalfD + 2.1,
-      baseW: 1.2,
-      baseH: 0.35,
-      baseD: 1.2,
-      shaftW: 0.72,
-      shaftH: 3.6,
-      shaftD: 0.72,
-      capW: 0.88,
-      capH: 0.18,
-      capD: 0.88,
-      totalH: 4.11,
+      // Keep the directory marker tucked into the atrium corner instead of
+      // projecting into the clear circulation path.
+      x: -aHalfW + 0.95,
+      z: -aHalfD + 0.95,
+      baseW: 0.72,
+      baseH: 0.28,
+      baseD: 0.72,
+      shaftW: 0.48,
+      shaftH: 3.2,
+      shaftD: 0.48,
+      capW: 0.62,
+      capH: 0.16,
+      capD: 0.62,
+      totalH: 3.64,
     },
     planters: rawPlanters.map((p) => ({
       id: `${districtId}:atrium:planter-${p.suffix}`,

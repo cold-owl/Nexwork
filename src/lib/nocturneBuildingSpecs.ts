@@ -62,6 +62,7 @@ import {
   BRIDGE_DECK_STANDARD,
   computeBridgeRampTransform,
   getBuildingEntranceCorridorBounds,
+  getAtriumSideWallPinboardCenterZ,
   intersectsLocalXZBounds,
   normalizeSpanOpenings,
   subtractSpanOpeningsFromSpan,
@@ -763,25 +764,27 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
   addExteriorSide('west');
   addExteriorSide('east');
 
-  // 4. Interior structural columns ringing the atrium perimeter (matching architectural grid)
-  const colPositions: Array<[number, number]> = [
-    [-ahw - 1.4, -ahd - 1.4],
-    [ahw + 1.4, -ahd - 1.4],
-    [-ahw - 1.4, ahd + 1.4],
-    [ahw + 1.4, ahd + 1.4],
-  ];
-  colPositions.forEach(([cx, cz], idx) => {
-    walls.push({
-      id: `${t.districtId}:col:${idx}`,
-      x: cx,
-      y: shellH * 0.5,
-      z: cz,
-      w: 1.5,
-      h: shellH,
-      d: 1.5,
-      kind: 'pillar',
-    });
+  // 4. Ground-atrium side directory boards now have real supporting wall panels.
+  // Their full footprints are also used by physics, so neither board floats nor
+  // introduces a new obstruction inside the public entrance corridor.
+  const atriumSideBoardZ = getAtriumSideWallPinboardCenterZ({
+    entranceSide: t.entranceSide,
+    atriumDepthM: atriumD,
+    doorWidthM: doorW,
+    pinboardWidthM: 4.84,
   });
+  for (const side of [-1, 1] as const) {
+    walls.push({
+      id: `${t.districtId}:atrium:side-board-wall:${side < 0 ? 'west' : 'east'}`,
+      x: side * atriumW * 0.5,
+      y: (t.floorHeightM - 0.6) * 0.5,
+      z: atriumSideBoardZ,
+      w: 0.36,
+      h: t.floorHeightM - 0.6,
+      d: 5.08,
+      kind: 'partition',
+    });
+  }
 
   // 5. Legacy 4-quadrant generic wing partitions replaced below by dedicated per-endpoint
   // room dividers and framed portals derived directly from NOCTURNE_ENDPOINT_ROOMS.
@@ -941,7 +944,7 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         // omitting any divider that would bisect the ground-floor North/South entrance corridor.
         if (bandIdx > 0) {
           const divX = rMinX - 0.6;
-          const divDepth = Math.max(4, rD - 1.4);
+          const divDepth = Math.max(4, rD - 0.3);
           const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
           const dividerMinZ = divCz - divDepth * 0.5;
           const dividerMaxZ = divCz + divDepth * 0.5;
