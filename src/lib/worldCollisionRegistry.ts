@@ -393,12 +393,20 @@ export function getTrimmedRoadSegments(
     const corridorHalfWidthM = seg.widthM * 0.5 + BRIDGE_DECK_STANDARD.sidewalkOuterExtensionM;
     const fromSpec = buildingByDistrict.get(seg.from);
     const toSpec = buildingByDistrict.get(seg.to);
-    const trimStart = fromSpec
+    // A bridge's sloped approach extends beyond the road-deck endpoint by
+    // rampLength - overlap. Move the deck endpoints outward by that same run
+    // so the *outer ramp ends* (not just the flat deck) clear the full building
+    // and civic apron envelope. Without this, the visible ramp can intrude into
+    // a facade/apron even while the flat road segment itself is correctly clipped.
+    const approachExtension = seg.kind === 'bridge'
+      ? BRIDGE_DECK_STANDARD.rampLengthM - BRIDGE_DECK_STANDARD.rampOverlapM
+      : 0;
+    const trimStart = (fromSpec
       ? getCivicPlazaRoadSetback(fromSpec, seg.end.x, seg.end.z, corridorHalfWidthM)
-      : 72;
-    const trimEnd = toSpec
+      : 72) + approachExtension;
+    const trimEnd = (toSpec
       ? getCivicPlazaRoadSetback(toSpec, seg.start.x, seg.start.z, corridorHalfWidthM)
-      : 72;
+      : 72) + approachExtension;
     const length = fullLen - trimStart - trimEnd;
     if (length < 24) continue;
     out.push({
