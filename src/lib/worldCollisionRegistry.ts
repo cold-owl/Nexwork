@@ -1492,7 +1492,7 @@ export function appendMasterplanPhysics(
   // 10.2m height blocked empty space around the visible shaft.
   for (const sl of layout.streetLights) {
     pushCylinder(world, {
-      id: `${sl.id}:plinth`,
+      id: sl.id,
       category: 'pillar',
       role: 'solid',
       x: sl.x,
@@ -1503,7 +1503,7 @@ export function appendMasterplanPhysics(
       surface: 'metal-walkway',
     });
     pushCylinder(world, {
-      id: sl.id,
+      id: `streetlight-shaft:${sl.id}`,
       category: 'pillar',
       role: 'solid',
       x: sl.x,
