@@ -1585,7 +1585,12 @@ export async function handlePhase26WorkerRoute(
   if (discReactionsMatch && method === 'GET') {
     const project = await getProjectBySlug(decodeURIComponent(discReactionsMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
-    const viewer = await getOptionalUser();
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
+    const viewer = readContext.user;
     try {
       const rows = await env.DB.prepare(
         `SELECT r.discussion_id, r.user_id, r.reaction
@@ -1664,6 +1669,11 @@ export async function handlePhase26WorkerRoute(
   if (onboardingMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(onboardingMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     try {
       if (method === 'GET') {
         const viewer = await getOptionalUser();
@@ -2362,6 +2372,11 @@ export async function handlePhase26WorkerRoute(
   if (ghLinkMatch && (method === 'GET' || method === 'POST')) {
     const project = await getProjectBySlug(decodeURIComponent(ghLinkMatch[1]));
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     const configured = Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET);
     try {
       if (method === 'GET') {
@@ -2533,6 +2548,11 @@ export async function handlePhase26WorkerRoute(
     const slug = decodeURIComponent(taskDepsListMatch[1]);
     const project = await getProjectBySlug(slug);
     if (!project) return jsonResponse({ error: 'Project not found.' }, 404, request, env);
+    const readContext = await getProjectReadContext(project);
+    if (!readContext.user) return readContext.response!;
+    if (project.is_draft === 1 && !readContext.role && !readContext.isPlatformManager) {
+      return jsonResponse({ error: 'Project not found.' }, 404, request, env, { noStore: true });
+    }
     try {
       const [tasksRes, depsRes] = await Promise.all([
         env.DB.prepare('SELECT id, status FROM project_tasks WHERE project_id = ?')
@@ -2563,13 +2583,12 @@ export async function handlePhase26WorkerRoute(
         blockingByTask[t.id] = getTaskBlockingState(t.id, edges, statusMap);
       }
       let watchedTaskIds: string[] = [];
-      const optAuth = await requireAuth();
-      if (optAuth.user && tasksRes.results.length > 0) {
+      if (readContext.user && tasksRes.results.length > 0) {
         const wRes = await env.DB.prepare(
           `SELECT tw.task_id FROM task_watchers tw
            JOIN project_tasks pt ON pt.id = tw.task_id
            WHERE pt.project_id = ? AND tw.user_id = ?`
-        ).bind(project.id, optAuth.user.id).all<{ task_id: string }>();
+        ).bind(project.id, readContext.user.id).all<{ task_id: string }>();
         watchedTaskIds = wRes.results.map((r) => r.task_id);
       }
       return jsonResponse({ dependencies: edges, blockingByTask, watchedTaskIds }, 200, request, env, { noStore: true });
