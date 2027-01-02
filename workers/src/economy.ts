@@ -706,16 +706,20 @@ export async function handleEconomyWorkerRoute(
           sourceEventId: row.source_event_id,
           idempotencyKey: `dp-pending:${row.id}`,
           description: row.reason,
-          actorUserId: user.id,
+          actorUserId: resumingApproval ? row.reviewed_by_user_id : user.id,
           actorService: 'pending_reward_approval',
         });
         if (!awarded.ok) {
-          // Revert claim back to pending so the reviewer can retry after resolving the error (e.g., cap reset).
-          await env.DB.prepare(
-            `UPDATE dp_pending_rewards SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'approved'`,
-          )
-            .bind(new Date().toISOString(), row.id)
-            .run();
+          // Only a newly claimed row may return to pending. A resumed approval
+          // keeps its original reviewer and approval lock when a temporary policy
+          // or quota failure prevents issuance.
+          if (!resumingApproval) {
+            await env.DB.prepare(
+              `UPDATE dp_pending_rewards SET status = 'pending', updated_at = ? WHERE id = ? AND status = 'approved'`,
+            )
+              .bind(new Date().toISOString(), row.id)
+              .run();
+          }
           return jsonResponse({ error: awarded.error, code: awarded.code }, awarded.status, request, env, { noStore: true });
         }
         const finalizeRes = await env.DB.prepare(
