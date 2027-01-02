@@ -347,6 +347,84 @@ test('Worker /api/network/* full D1 end-to-end: dual cookies, profiles, discover
     });
     assert.equal(blockedReq.status, 403);
 
+    // Organization/project associations must be authorized by active management roles.
+    const associationNow = new Date().toISOString();
+    db.raw.prepare(
+      `INSERT INTO organizations
+        (id, slug, name, org_type, description, visibility, created_by_user_id, created_at, updated_at)
+       VALUES (?, ?, ?, 'engineering_team', '', 'private', ?, ?, ?)`,
+    ).run('org-owned', 'alice-org', 'Alice Organization', alice.userId, associationNow, associationNow);
+    db.raw.prepare(
+      `INSERT INTO organization_members (id, organization_id, user_id, role, status, joined_at)
+       VALUES (?, ?, ?, 'owner', 'active', ?)`,
+    ).run('org-owner-membership', 'org-owned', alice.userId, associationNow);
+    db.raw.prepare(
+      `INSERT INTO projects
+        (id, slug, owner_id, name, short_description, full_description, category, project_type, difficulty, last_activity_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'new_idea', 'beginner', ?, ?, ?)`,
+    ).run(
+      'alice-owned-project',
+      'alice-owned-project',
+      alice.userId,
+      'Alice Owned Project',
+      'A test project',
+      'Project used for Network ownership assertions.',
+      'engineering',
+      associationNow,
+      associationNow,
+      associationNow,
+    );
+    db.raw.prepare(
+      `INSERT INTO project_members (id, project_id, user_id, role, membership_status, joined_at)
+       VALUES (?, ?, ?, 'contributor', 'active', ?)`,
+    ).run('bob-project-membership', 'alice-owned-project', bob.userId, associationNow);
+    db.raw.prepare(
+      `INSERT INTO organization_projects (organization_id, project_id, assigned_by_user_id, assigned_at)
+       VALUES (?, ?, ?, ?)`,
+    ).run('org-owned', 'alice-owned-project', alice.userId, associationNow);
+
+    const eveOrgSpace = await call(env, '/api/network/spaces', {
+      method: 'POST',
+      token: eve.token,
+      body: { name: 'Unauthorized Org Room', orgId: 'org-owned' },
+    });
+    assert.equal(eveOrgSpace.status, 403);
+    const eveProjectSpace = await call(env, '/api/network/spaces', {
+      method: 'POST',
+      token: eve.token,
+      body: { name: 'Unauthorized Project Room', projectId: 'alice-owned-project' },
+    });
+    assert.equal(eveProjectSpace.status, 403);
+
+    const aliceLinkedSpace = await call(env, '/api/network/spaces', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        name: 'Authorized Project Room',
+        orgId: 'org-owned',
+        projectId: 'alice-owned-project',
+        spaceType: 'project',
+      },
+    });
+    assert.equal(aliceLinkedSpace.status, 201);
+
+    const missingProjectChat = await call(env, '/api/network/conversations', {
+      method: 'POST',
+      token: alice.token,
+      body: { kind: 'project', participantUsernames: ['bob-net'] },
+    });
+    assert.equal(missingProjectChat.status, 400);
+    const validProjectChat = await call(env, '/api/network/conversations', {
+      method: 'POST',
+      token: alice.token,
+      body: {
+        kind: 'project',
+        projectId: 'alice-owned-project',
+        participantUsernames: ['bob-net'],
+      },
+    });
+    assert.equal(validProjectChat.status, 201);
+
     // 7. Spaces, invites, channels, threaded messages, pin, leave
     const spRes = await call(env, '/api/network/spaces', {
       method: 'POST',
