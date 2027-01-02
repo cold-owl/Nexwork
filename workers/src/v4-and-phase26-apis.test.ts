@@ -247,8 +247,12 @@ test('Phase 2 & 3 project routes: task dependencies (with cycle block), watch to
   });
   assert.equal(ownerTpl.status, 201);
 
-  // Attachments list honestly reports r2Configured: false
-  const att = await api(env, 'GET', '/api/projects/alpha-proj/attachments');
+  // Attachment metadata requires sign-in even though R2 binary storage is disabled.
+  const anonAttachments = await api(env, 'GET', '/api/projects/alpha-proj/attachments');
+  assert.equal(anonAttachments.status, 401);
+  const att = await api(env, 'GET', '/api/projects/alpha-proj/attachments', {
+    cookie: owner.cookie,
+  });
   assert.equal(att.status, 200);
   assert.equal(att.json.r2Configured, false);
 
