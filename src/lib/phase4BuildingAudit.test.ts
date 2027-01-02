@@ -850,6 +850,14 @@ test('all buildings have rendered, collidable roof panels and skylight glass', (
     for (const panel of roofPanels) {
       assert.ok(Math.abs(panel.y - panel.h * 0.5 - building.shellHeightM) < 1e-6);
     }
+    const shaftWalls = building.walls.filter((wall) => wall.id.startsWith(`${building.districtId}:el:`));
+    assert.equal(shaftWalls.length, 3, `${building.districtId} elevator shaft needs three structural walls`);
+    for (const wall of shaftWalls) {
+      assert.ok(
+        Math.abs(wall.y + wall.h * 0.5 - building.shellHeightM) < 1e-6,
+        `${building.districtId} elevator shaft wall ${wall.id} stops below the roof underside`,
+      );
+    }
     const topFloor = building.floors[building.floors.length - 1];
     for (const room of building.rooms.filter((entry) => entry.floorIndex === topFloor.index)) {
       const cx = (room.minX + room.maxX) * 0.5;
