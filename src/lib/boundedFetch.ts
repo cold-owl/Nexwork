@@ -52,7 +52,7 @@ export async function fetchResponseWithTimeout(
     if (lengthHeader !== null) {
       const declaredLength = Number(lengthHeader);
       if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
-        await response.body?.cancel().catch(() => {});
+        void response.body?.cancel().catch(() => {});
         throw new InvalidResponseContentLengthError();
       }
       if (declaredLength > maxResponseBytes) {
@@ -118,7 +118,7 @@ export async function fetchResponseWithTimeout(
       headers,
     });
   } catch (error) {
-    await reader?.cancel().catch(() => {});
+    void reader?.cancel().catch(() => {});
     if (controller.signal.aborted && !(error instanceof Error && error.name === 'AbortError')) {
       throw new DOMException('Upstream request timed out.', 'AbortError');
     }
