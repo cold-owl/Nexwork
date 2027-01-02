@@ -128,7 +128,8 @@ test('Audit routes enforce 401/403 before 501 migration_pending on baseline-only
   assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/invitations/mine'), env, '/api/invitations/mine', 'GET', alice))?.status, 501);
   assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/invitations'), env, '/api/projects/core-tool/invitations', 'GET', bob))?.status, 403);
   assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/docs', 'POST', { title: 'Guide' }), env, '/api/projects/core-tool/docs', 'POST', bob))?.status, 403);
-  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/docs'), env, '/api/projects/core-tool/docs', 'GET', unauth))?.status, 501);
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/docs'), env, '/api/projects/core-tool/docs', 'GET', unauth))?.status, 401);
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/docs'), env, '/api/projects/core-tool/docs', 'GET', alice))?.status, 501);
   assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/updates', 'POST', { completedSummary: 'Done' }), env, '/api/projects/core-tool/updates', 'POST', bob))?.status, 403);
 
   // v3 auth before 501
@@ -302,7 +303,8 @@ test('Audit routes execute full D1 CRUD parity across gaming, nysor, phase26, an
 
   // GitHub repo link & async team updates
   assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/github/link', 'POST', { repoUrl: 'https://github.com/cold-owl/Nexwork' }), env, '/api/projects/core-tool/github/link', 'POST', alice))?.status, 201);
-  assert.equal(((await (await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/github/link'), env, '/api/projects/core-tool/github/link', 'GET', unauth))?.json()) as { linkedRepo: { repo: string } }).linkedRepo.repo, 'Nexwork');
+  assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/github/link'), env, '/api/projects/core-tool/github/link', 'GET', unauth))?.status, 401);
+  assert.equal(((await (await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/github/link'), env, '/api/projects/core-tool/github/link', 'GET', alice))?.json()) as { linkedRepo: { repo: string } }).linkedRepo.repo, 'Nexwork');
   assert.equal((await handlePhase26WorkerRoute(jsonReq('/api/projects/core-tool/updates', 'POST', { completedSummary: 'Shipped route audit.' }), env, '/api/projects/core-tool/updates', 'POST', bob))?.status, 201);
 
   // --- v3: mentorship plans & resources, orgs, opportunities & review mapping, talent, api-keys ---
