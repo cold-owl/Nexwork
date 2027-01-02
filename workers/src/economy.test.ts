@@ -391,7 +391,6 @@ test('approved pending DP rewards recover interrupted claims and ledger finaliza
       actorService: 'pending_reward_approval',
     });
     assert.equal(alreadyAwarded.ok, true);
-    if (!alreadyAwarded.ok) assert.fail(alreadyAwarded.error);
 
     const resumedAfterLedger = await reqJson(env, '/api/admin/economy/pending/pend-recovery-after-ledger/review', {
       method: 'POST',
