@@ -770,8 +770,8 @@ export function populateRoomComposition(
           : lib.warmTimber;
     const beamCount = Math.max(3, Math.min(6, Math.round(rW / 6.5)));
     const beamDepth = Math.max(3.5, rD - 0.12);
-    const slabY = ceilLocalY + 0.34;
-    const beamY = slabY - 0.12;
+    const slabY = ceilLocalY;
+    const beamY = slabY - 0.18;
     const lowerChordMat = comp.ceilingDetails.style === 'steel-truss' ? lib.bronze : trimMat;
     for (let i = 0; i < beamCount; i++) {
       const bx = rCx - rW * 0.42 + (i / (beamCount - 1)) * rW * 0.84;

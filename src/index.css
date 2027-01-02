@@ -351,6 +351,27 @@ body {
   outline-offset: 2px;
 }
 
+@keyframes nocturne-minimap-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.75);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.85);
+  }
+}
+
+.nocturne-minimap-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nocturne-minimap-pulse 2.2s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -364,7 +385,8 @@ body {
   .editorial-rise,
   .editorial-rise-delay-1,
   .editorial-rise-delay-2,
-  .editorial-rise-delay-3 {
+  .editorial-rise-delay-3,
+  .nocturne-minimap-pulse {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;

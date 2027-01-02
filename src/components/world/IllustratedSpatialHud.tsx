@@ -860,6 +860,7 @@ export function IllustratedSpatialHud() {
           orientation={orientation}
           theme={theme}
           onDistrictSelect={travelToPlaza}
+          onRoomSelect={enterRoomInWorld}
         />
       ) : null}
 

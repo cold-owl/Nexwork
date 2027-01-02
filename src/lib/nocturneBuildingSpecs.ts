@@ -60,9 +60,12 @@ import {
 import {
   BENCH_BACKREST_TOP_EXTENSION_M,
   BRIDGE_DECK_STANDARD,
+  NOCTURNE_BUILDING_STANDARD,
   computeBridgeRampTransform,
+  getAtriumCornerColumnSpecs,
   getBuildingEntranceCorridorBounds,
   getAtriumSideWallPinboardCenterZ,
+  getFloorCeilingElevationY,
   intersectsLocalXZBounds,
   normalizeSpanOpenings,
   subtractSpanOpeningsFromSpan,
@@ -457,6 +460,9 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     floorHeightM: t.floorHeightM,
     entranceSide: t.entranceSide,
     doorWidthM: doorW,
+    shellHeightM: shellH,
+    floorsCount: t.floorsCount,
+    slabThicknessM: NOCTURNE_BUILDING_STANDARD.envelope.slabThicknessM,
   };
   const mainEntranceCorridor = getBuildingEntranceCorridorBounds({
     widthM: w,
@@ -479,12 +485,16 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
     kind: 'slab',
   });
 
-  // Pre-compute elevator shaft (NE atrium bay — clear of east entrance axis z=0 & corner column)
+  // Pre-compute elevator shaft (NE atrium bay — clear of east entrance axis z=0 & corner column,
+  // offset by NOCTURNE_BUILDING_STANDARD so upper-floor elevator lobby meets >= 2.4m secondary corridor width)
   // and upper staircase bounds so upper floor slabs leave exact vertical openings.
-  const elMinX = ahw + 2.2;
-  const elMaxX = ahw + 6.6;
+  const elOffsetM = NOCTURNE_BUILDING_STANDARD.interior.verticalClearance.elevatorShaftOffsetFromAtriumM;
+  const elWidthM = NOCTURNE_BUILDING_STANDARD.interior.verticalClearance.elevatorShaftWidthM;
+  const elDepthM = NOCTURNE_BUILDING_STANDARD.interior.verticalClearance.elevatorShaftDepthM;
+  const elMinX = ahw + elOffsetM;
+  const elMaxX = elMinX + elWidthM;
   const elMinZ = -ahd + 0.8;
-  const elMaxZ = -ahd + 5.2;
+  const elMaxZ = elMinZ + elDepthM;
   const elCenterX = (elMinX + elMaxX) * 0.5;
   const elCenterZ = (elMinZ + elMaxZ) * 0.5;
 
@@ -721,6 +731,53 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
       d: atriumD,
       kind: 'railing',
     });
+
+    // Guard the three open drop edges (west, east, south) of the upper stairwell
+    // slab cutout on fi >= 2 while keeping the north top landing completely open.
+    // Offset outward by railT * 0.5 so each guardrail sits solidly on the F2 slab.
+    if (fi >= 2 && t.floorsCount >= 3 && upperStairMinX > -hw + 0.5 && upperStairMaxX < -ahw - 0.5) {
+      const cutMinZ = Math.max(-ahd, upperStairMinZ);
+      const cutMaxZ = Math.min(ahd, upperStairMaxZ);
+      const cutDepth = cutMaxZ - cutMinZ;
+      const cutWidth = upperStairMaxX - upperStairMinX;
+      if (cutDepth > 1.0 && cutWidth > 1.0) {
+        const halfRailT = railT * 0.5;
+        const sideDepth = cutDepth + railT;
+        const sideCenterZ = (cutMinZ + cutMaxZ + railT) * 0.5;
+        walls.push(
+          {
+            id: `${t.districtId}:rail:f${fi}:stair:w`,
+            x: upperStairMinX - halfRailT,
+            y: railY,
+            z: sideCenterZ,
+            w: railT,
+            h: railH,
+            d: sideDepth,
+            kind: 'railing',
+          },
+          {
+            id: `${t.districtId}:rail:f${fi}:stair:e`,
+            x: upperStairMaxX + halfRailT,
+            y: railY,
+            z: sideCenterZ,
+            w: railT,
+            h: railH,
+            d: sideDepth,
+            kind: 'railing',
+          },
+          {
+            id: `${t.districtId}:rail:f${fi}:stair:s`,
+            x: (upperStairMinX + upperStairMaxX) * 0.5,
+            y: railY,
+            z: cutMaxZ + halfRailT,
+            w: cutWidth,
+            h: railH,
+            d: railT,
+            kind: 'railing',
+          },
+        );
+      }
+    }
   }
 
   // 3. Enclosed exterior shell walls with real portal doorway cutout on entranceSide
@@ -818,6 +875,27 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
       d: 5.08,
       kind: 'partition',
     });
+  }
+
+  // Structural atrium-edge corner columns share exact footprints & ceiling spans
+  // with `nocturneArchitectureBuilder.ts` via `getAtriumCornerColumnSpecs()`.
+  const atriumCornerCols = getAtriumCornerColumnSpecs(atriumW, atriumD);
+  for (let fi = 0; fi < t.floorsCount; fi++) {
+    const flY = floors[fi].elevationY;
+    const ceilY = getFloorCeilingElevationY(floors, fi, shellH);
+    const colH = ceilY - flY;
+    for (const col of atriumCornerCols) {
+      walls.push({
+        id: `${t.districtId}:atrium:col:f${fi}:${col.idSuffix}`,
+        x: col.x,
+        y: flY + colH * 0.5,
+        z: col.z,
+        w: col.footprintM,
+        h: colH,
+        d: col.footprintM,
+        kind: 'pillar',
+      });
+    }
   }
 
   // 5. Legacy 4-quadrant generic wing partitions replaced below by dedicated per-endpoint
@@ -952,7 +1030,6 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         const rMaxZ = b.maxZ;
         const rCx = b.centerX;
         const rW = rMaxX - rMinX;
-        const rD = rMaxZ - rMinZ;
         const roomPartH = getFloorCeilingY(fi) - flY;
         const portalClearH = 3.25;
 
@@ -975,13 +1052,14 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
         });
 
         // Full-height divider partition between adjacent rooms in the same band,
-        // omitting any divider that would bisect the ground-floor North/South entrance corridor.
+        // extending continuously to the back exterior wall inner face and omitting
+        // any segment that would bisect the ground-floor entrance corridor.
         if (bandIdx > 0) {
           const divX = rMinX - 0.6;
-          const divDepth = Math.max(4, rD - 0.3);
-          const divCz = isNorthBand ? rMinZ + divDepth * 0.5 : rMaxZ - divDepth * 0.5;
-          const dividerMinZ = divCz - divDepth * 0.5;
-          const dividerMaxZ = divCz + divDepth * 0.5;
+          const overlapM = NOCTURNE_BUILDING_STANDARD.interior.partitions.junctionOverlapM;
+          const backInnerZ = isNorthBand ? -(hd - wt * 0.5) : hd - wt * 0.5;
+          const dividerMinZ = isNorthBand ? backInnerZ - overlapM : rMinZ;
+          const dividerMaxZ = isNorthBand ? rMaxZ : backInnerZ + overlapM;
           const dividerFootprint = {
             minX: divX - 0.18,
             maxX: divX + 0.18,
@@ -1123,17 +1201,22 @@ function buildMegabuildingSpec(t: BuildingTemplate): MegabuildingSpec {
           }
         }
 
-        // Sync colliders directly from the room's composition furniture list
+        // Sync colliders directly from the room's composition furniture list using
+        // true rotated XZ footprints so physics always matches rendered meshes.
         for (const f of comp.furniture) {
           if (!f.collides) continue;
+          const cos = Math.abs(Math.cos(f.rotationY));
+          const sin = Math.abs(Math.sin(f.rotationY));
+          const worldW = f.w * cos + f.d * sin;
+          const worldD = f.w * sin + f.d * cos;
           furniture.push({
             id: f.id,
             kind: mapFurnKind(f.kind),
             floorIndex: fi,
             x: f.x,
             z: f.z,
-            w: f.w,
-            d: f.d,
+            w: worldW,
+            d: worldD,
             h: f.h,
             ...(f.baseY !== undefined ? { baseY: f.baseY } : {}),
           });

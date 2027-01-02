@@ -1,11 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { DoorOpen } from 'lucide-react';
 import { useSpatialCapabilities, useSpatialPresentation } from '../../app/SpatialContext';
+import { useTheme } from '../../app/ThemeContext';
 import { useWorldShell } from '../../app/WorldContext';
 import { useAdaptiveViewport } from '../../hooks/useAdaptiveViewport';
 import { shouldShowWorldExplorationChrome } from '../../lib/nocturneNavigation';
 import { getAtlasBuildings, type AtlasCameraState } from '../../lib/nocturneAtlas';
+import type { MasterplanDistrictId } from '../../lib/nocturneMasterplan';
 import { shouldSuspendWorldInput } from '../../lib/adaptiveWorkspace';
 import { computeVirtualJoystickVector } from '../../lib/worldInputState';
 import { escapeArbiter } from '../../lib/inputArbitration';
@@ -44,6 +46,7 @@ import {
   type TransitJourneySnapshot,
   type PlayerFormStateEventDetail,
 } from '../../lib/nocturneEvents';
+import NocturneMiniMap from './NocturneMiniMap';
 import NocturneTransitTerminal from './NocturneTransitTerminal';
 
 const INITIAL_ORIENTATION: NocturneOrientationSnapshot = {
@@ -97,6 +100,8 @@ function sendAtlasCommand(detail: AtlasCommandDetail) {
  */
 function SpatialWorldOverlayComponent() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const { theme } = useTheme();
   const { renderSettings, updateRenderSettings } = useSpatialPresentation();
   const capabilities = useSpatialCapabilities();
   const {
@@ -482,7 +487,7 @@ function SpatialWorldOverlayComponent() {
     selectedFloor?.rooms[0] ??
     null;
 
-  const spawnAtSelectedPlaza = (districtId: NonNullable<typeof atlasSnapshot.selectedDistrictId>) => {
+  const spawnAtSelectedPlaza = useCallback((districtId: MasterplanDistrictId) => {
     const roamingFromHome = pathname === '/';
     setWorkspaceMode('explore');
     setViewMode('district');
@@ -501,7 +506,19 @@ function SpatialWorldOverlayComponent() {
         },
       }),
     );
-  };
+  }, [pathname, setViewMode, setWorkspaceMode, updateRenderSettings]);
+
+  const enterRoomFromMiniMap = useCallback((roomId: string, route: string) => {
+    setWorkspaceMode('explore');
+    setViewMode('district');
+    updateRenderSettings({ cameraMode: 'first-person' });
+    if (route === '/') {
+      setHomeRoam(true);
+      window.dispatchEvent(new CustomEvent(NOCTURNE_HOME_ROAM_EVENT, { detail: { active: true } }));
+    }
+    window.dispatchEvent(new CustomEvent(NOCTURNE_ROOM_TRAVEL_EVENT, { detail: { roomId } }));
+    navigate(route);
+  }, [navigate, setViewMode, setWorkspaceMode, updateRenderSettings]);
 
   const resetStick = (forceEmit = false) => {
     const wasActive = stickActiveRef.current || stickPointerIdRef.current !== null;
@@ -1039,6 +1056,20 @@ function SpatialWorldOverlayComponent() {
             ) : null}
           </div>
         </>
+      ) : null}
+
+      {(showExplorationChrome || orientation.insideBuilding || atlasState === 'FIRST_PERSON_INTERIOR') &&
+      !hudHidden &&
+      !workspaceVisible &&
+      !ownership.portalBlocking &&
+      !inTransit &&
+      !worldFallback ? (
+        <NocturneMiniMap
+          orientation={orientation}
+          theme={theme}
+          onDistrictSelect={spawnAtSelectedPlaza}
+          onRoomSelect={enterRoomFromMiniMap}
+        />
       ) : null}
 
       <NocturneTransitTerminal />

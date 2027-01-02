@@ -21,8 +21,11 @@ import {
   CIVIC_PORTICO_GEOMETRY,
   COMMUNITY_THEATRE_GEOMETRY,
   DRAFTWORK_CAFETERIA_ARCH,
+  NOCTURNE_BUILDING_STANDARD,
+  getAtriumCornerColumnSpecs,
   getAtriumFixtureSpecs,
   getAtriumSideWallPinboardCenterZ,
+  getFloorCeilingElevationY,
   splitFacadeSpanAroundOpening,
 } from '../../lib/worldGeometryManifest';
 import {
@@ -1767,9 +1770,11 @@ export function buildMegabuildingInterior(
   addWallPinboard(-aHalfW + 0.25, 2.25, atriumSideBoardZ, Math.PI * 0.5, 4.6, 2.0);
   addWallPinboard(aHalfW - 0.25, 2.25, atriumSideBoardZ, -Math.PI * 0.5, 4.6, 2.0);
 
+  const atriumCornerCols = getAtriumCornerColumnSpecs(spec.atriumWidthM, spec.atriumDepthM);
   for (const fl of spec.floors) {
-    const floorStep = spec.floors[1]?.elevationY ?? 5.2;
-    const ceilY = fl.elevationY + floorStep - 0.56;
+    const floorCeilY = getFloorCeilingElevationY(spec.floors, fl.index, spec.shellHeightM);
+    const floorSpanH = floorCeilY - fl.elevationY;
+    const ceilY = floorCeilY - 0.08;
     batcher.addBox(unitBox, occMat, 18, 0.12, 1.2, -hw * 0.58, ceilY, -hd * 0.55, { receiveShadow: false });
     batcher.addBox(unitBox, occMat, 18, 0.12, 1.2, hw * 0.58, ceilY, -hd * 0.55, { receiveShadow: false });
     batcher.addBox(unitBox, occMat, 18, 0.12, 1.2, -hw * 0.58, ceilY, hd * 0.55, { receiveShadow: false });
@@ -1780,27 +1785,21 @@ export function buildMegabuildingInterior(
     batcher.addBox(unitBox, mats.warmTimber, 0.16, 0.12, spec.depthM - 1.8, hw - 0.72, fl.elevationY + 1.05, 0, { receiveShadow: false });
 
     for (const bx of [-hw * 0.55, hw * 0.55]) {
-      batcher.addBox(unitBox, mats.warmTimber, 0.34, 0.42, spec.depthM - 2.4, bx, ceilY + 0.12, 0, { receiveShadow: false });
+      batcher.addBox(unitBox, mats.warmTimber, 0.34, 0.42, spec.depthM - 2.4, bx, ceilY - 0.15, 0, { receiveShadow: false });
       for (const lz of [-aHalfD * 0.6, aHalfD * 0.6]) {
-        batcher.addBox(unitCyl, mats.bronze, 0.06, 1.05, 0.06, bx, ceilY - 0.52, lz, { receiveShadow: false });
-        batcher.addBox(unitSphere, occMat, 0.56, 0.56, 0.56, bx, ceilY - 1.08, lz, { receiveShadow: false });
-        batcher.addBox(unitCyl, mats.bronze, 0.38, 0.12, 0.38, bx, ceilY - 0.85, lz, { receiveShadow: false });
+        batcher.addBox(unitCyl, mats.bronze, 0.06, 1.05, 0.06, bx, ceilY - 0.72, lz, { receiveShadow: false });
+        batcher.addBox(unitSphere, occMat, 0.56, 0.56, 0.56, bx, ceilY - 1.28, lz, { receiveShadow: false });
+        batcher.addBox(unitCyl, mats.bronze, 0.38, 0.12, 0.38, bx, ceilY - 1.05, lz, { receiveShadow: false });
       }
     }
 
-    // Slim the four atrium-edge supports and tuck them beside the balustrade.
-    // The former 0.92m square bases sat well inside the walking ring.
-    const atriumClearHalfW = aHalfW + 2.4;
-    const atriumClearHalfD = aHalfD + 2.4;
-    const supportFootprint = 0.64;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const px = sx * (atriumClearHalfW - supportFootprint * 0.5 - 0.26);
-        const pz = sz * (atriumClearHalfD - supportFootprint * 0.5 - 0.26);
-        batcher.addBox(unitBox, mats.travertine, supportFootprint, 0.34, supportFootprint, px, fl.elevationY + 0.17, pz, { receiveShadow: true });
-        batcher.addBox(unitBox, pal.primary, 0.42, floorStep - 0.72, 0.42, px, fl.elevationY + (floorStep - 0.72) * 0.5 + 0.34, pz, { castShadow: true, receiveShadow: true });
-        batcher.addBox(unitBox, mats.bronze, 0.56, 0.22, 0.56, px, fl.elevationY + floorStep - 0.34, pz, { receiveShadow: false });
-      }
+    // Four structural atrium-edge columns shared 1:1 with physics colliders via
+    // `getAtriumCornerColumnSpecs()`, spanning cleanly from floor to slab/roof underside.
+    for (const col of atriumCornerCols) {
+      const shaftH = Math.max(0.5, floorSpanH - col.baseHeightM - col.capHeightM);
+      batcher.addBox(unitBox, mats.travertine, col.footprintM, col.baseHeightM, col.footprintM, col.x, fl.elevationY + col.baseHeightM * 0.5, col.z, { receiveShadow: true });
+      batcher.addBox(unitBox, pal.primary, col.shaftWidthM, shaftH, col.shaftWidthM, col.x, fl.elevationY + col.baseHeightM + shaftH * 0.5, col.z, { castShadow: true, receiveShadow: true });
+      batcher.addBox(unitBox, mats.bronze, col.capWidthM, col.capHeightM, col.capWidthM, col.x, floorCeilY - col.capHeightM * 0.5, col.z, { receiveShadow: false });
     }
 
     const elSignTex = trackOwnedTex(
@@ -1854,11 +1853,15 @@ export function buildMegabuildingInterior(
         ),
       );
       const roomSignMat = trackOwnedMat(new THREE.MeshBasicMaterial({ map: roomTex }));
-      const portalZ = rm.doorFacing === 'south' ? rm.maxZ - 0.14 : rm.minZ + 0.14;
-      batcher.addBox(unitBox, mats.warmTimber, signW + 0.22, signH + 0.18, 0.12, rCx, flY + 3.72, portalZ + (rm.doorFacing === 'south' ? -0.06 : 0.06), { receiveShadow: false });
+      const signStd = NOCTURNE_BUILDING_STANDARD.interior.boardsAndSignage;
+      const outwardSign = rm.doorFacing === 'south' ? 1 : -1;
+      const lintelOuterZ = rm.doorFacing === 'south' ? rm.maxZ - 0.06 : rm.minZ + 0.06;
+      const backingCenterZ = lintelOuterZ + outwardSign * (signStd.roomPortalSignThicknessM * 0.5);
+      const planeZ = backingCenterZ + outwardSign * signStd.roomPortalSignPlaneOffsetM;
+      batcher.addBox(unitBox, mats.warmTimber, signW + 0.22, signH + 0.18, signStd.roomPortalSignThicknessM, rCx, flY + signStd.roomPortalSignCenterOffsetY, backingCenterZ, { receiveShadow: false });
       const signPlane = new THREE.Mesh(sharedKit.geos.plane, roomSignMat);
       signPlane.scale.set(signW, signH, 1);
-      signPlane.position.set(rCx, flY + 3.72, portalZ);
+      signPlane.position.set(rCx, flY + signStd.roomPortalSignCenterOffsetY, planeZ);
       signPlane.rotation.y = rm.doorFacing === 'south' ? 0 : Math.PI;
       interiorGroup.add(signPlane);
 

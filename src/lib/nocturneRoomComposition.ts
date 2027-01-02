@@ -317,6 +317,9 @@ export interface BuildingGeometryInput {
   floorHeightM: number;
   entranceSide: 'north' | 'south' | 'east' | 'west';
   doorWidthM?: number;
+  shellHeightM?: number;
+  floorsCount?: number;
+  slabThicknessM?: number;
 }
 
 function getRotatedPlacementBounds(placement: {
@@ -445,7 +448,15 @@ export function buildRoomComposition(
       })
     : null;
   const floorY = room.floorIndex * bldg.floorHeightM;
-  const clearHeightM = Math.max(3.6, bldg.floorHeightM - 0.52);
+  const slabThick = bldg.slabThicknessM ?? 0.48;
+  const isTopFloor =
+    bldg.floorsCount !== undefined &&
+    bldg.shellHeightM !== undefined &&
+    room.floorIndex >= bldg.floorsCount - 1;
+  const ceilingDatumY = isTopFloor
+    ? bldg.shellHeightM!
+    : (room.floorIndex + 1) * bldg.floorHeightM - slabThick;
+  const clearHeightM = Math.max(3.6, ceilingDatumY - floorY);
   const rMinX = bounds.minX;
   const rMaxX = bounds.maxX;
   const rMinZ = bounds.minZ;
@@ -567,15 +578,38 @@ export function buildRoomComposition(
   const furniture: CompositionFurniturePlacement[] = [primaryWorkstation];
   const secondaryProps: CompositionPropPlacement[] = [];
 
-  const addFurn = (item: Omit<CompositionFurniturePlacement, 'id'>, suffix: string) => {
-    // Keep strictly inside non-atrium room bounds, then test the true rotated AABB.
-    const fx = isAtrium ? item.x : clampX(item.x, item.w * 0.5, rMinX, rMaxX, 0.72);
-    const fz = isAtrium ? item.z : clampZ(item.z, item.d * 0.5, rMinZ, rMaxZ, 0.85);
+  const overlapsExistingFurniture = (candidate: LocalXZBounds, clearanceM = 0.08): boolean => {
+    const padded: LocalXZBounds = {
+      minX: candidate.minX - clearanceM,
+      maxX: candidate.maxX + clearanceM,
+      minZ: candidate.minZ - clearanceM,
+      maxZ: candidate.maxZ + clearanceM,
+    };
+    return furniture.some((existing) =>
+      intersectsLocalXZBounds(padded, getRotatedPlacementBounds(existing)),
+    );
+  };
+
+  const addFurn = (
+    item: Omit<CompositionFurniturePlacement, 'id'>,
+    suffix: string,
+    opts?: { skipIfOverlaps?: boolean; clearanceM?: number },
+  ) => {
+    // Keep strictly inside non-atrium room bounds using TRUE rotated half-extents.
+    const cos = Math.abs(Math.cos(item.rotationY));
+    const sin = Math.abs(Math.sin(item.rotationY));
+    const rotHalfX = (item.w * cos + item.d * sin) * 0.5;
+    const rotHalfZ = (item.w * sin + item.d * cos) * 0.5;
+    const fx = isAtrium ? item.x : clampX(item.x, rotHalfX, rMinX, rMaxX, 0.72);
+    const fz = isAtrium ? item.z : clampZ(item.z, rotHalfZ, rMinZ, rMaxZ, 0.85);
     const footprint = getRotatedPlacementBounds({ ...item, x: fx, z: fz });
     if (
       (entranceCorridor && intersectsLocalXZBounds(footprint, entranceCorridor)) ||
       (roomDoorApproach && intersectsLocalXZBounds(footprint, roomDoorApproach))
     ) return;
+    if (opts?.skipIfOverlaps && overlapsExistingFurniture(footprint, opts.clearanceM ?? 0.25)) {
+      return;
+    }
     furniture.push({ ...item, id: `${room.roomId}:${suffix}`, x: fx, z: fz });
   };
 
@@ -633,7 +667,7 @@ export function buildRoomComposition(
           w: 0.92,
           d: 0.92,
           h: 1.45,
-          rotationY: 0.8,
+          rotationY: 0,
           role: 'foliage',
           collides: true,
         },
@@ -728,15 +762,19 @@ export function buildRoomComposition(
     }
   } else if (arch === 'coding-lab' || arch === 'server-bay' || arch === 'admin-ops') {
     if (rW >= 9.5) {
+      // Match buildServerRack local axes (span along local X, LEDs facing +Z -> -PI/2 faces west into room).
       addFurn(
-        { kind: 'server-rack', x: rMaxX - 1.25, z: wsZ, w: 0.95, d: Math.min(4.2, rD * 0.4), h: 2.75, rotationY: Math.PI * 0.5, role: 'storage', collides: true },
+        { kind: 'server-rack', x: rMaxX - 1.25, z: wsZ, w: Math.min(4.2, rD * 0.4), d: 0.95, h: 2.75, rotationY: -Math.PI * 0.5, role: 'storage', collides: true },
         'rack-0',
+        { skipIfOverlaps: true, clearanceM: 0.35 },
       );
     }
     if (rW >= 15) {
+      // Match buildServerRack local axes (+PI/2 faces east into room).
       addFurn(
-        { kind: 'server-rack', x: rMinX + 1.25, z: wsZ, w: 0.95, d: Math.min(4.2, rD * 0.4), h: 2.75, rotationY: -Math.PI * 0.5, role: 'storage', collides: true },
+        { kind: 'server-rack', x: rMinX + 1.25, z: wsZ, w: Math.min(4.2, rD * 0.4), d: 0.95, h: 2.75, rotationY: Math.PI * 0.5, role: 'storage', collides: true },
         'rack-1',
+        { skipIfOverlaps: true, clearanceM: 0.35 },
       );
     }
     if (rD >= 12) {
@@ -787,9 +825,11 @@ export function buildRoomComposition(
   } else if (arch === 'trophy-gallery' || arch === 'arena-bay' || arch === 'ranked-lobby') {
     const caseX = rMaxX - Math.min(2.2, rW * 0.14);
     if (rW >= 11) {
+      // Match buildTrophyCase local axes (span along local X, glass facing +Z -> -PI/2 faces west into room).
       addFurn(
-        { kind: 'trophy-case', x: caseX, z: rCz, w: 1.05, d: Math.min(4.0, rD * 0.42), h: 2.35, rotationY: -Math.PI * 0.5, role: 'display', collides: true },
+        { kind: 'trophy-case', x: caseX, z: rCz, w: Math.min(4.0, rD * 0.42), d: 0.8, h: 2.35, rotationY: -Math.PI * 0.5, role: 'display', collides: true },
         'trophy-case-0',
+        { skipIfOverlaps: true, clearanceM: 0.35 },
       );
     }
     if (rW >= 17) {
@@ -944,24 +984,29 @@ export function buildRoomComposition(
       addFurn(
         { kind: 'pedestal', x: leftBayX, z: sideWallZ, w: 0.96, d: 0.96, h: 1.55, rotationY: 0, role: 'display', collides: true },
         'wide-pedestal-l',
+        { skipIfOverlaps: true, clearanceM: 0.35 },
       );
       addFurn(
         { kind: 'bench', x: leftBayX - 1.5, z: sideWallZ + frontStep * 2.8, w: 2.8, d: 0.82, h: 0.48, rotationY: 0, role: 'seating', collides: true },
         'wide-bench-l',
+        { skipIfOverlaps: true, clearanceM: 0.35 },
       );
     }
     if (rightBayX < rMaxX - 2.6) {
       addFurn(
         { kind: 'pedestal', x: rightBayX, z: sideWallZ, w: 0.96, d: 0.96, h: 1.55, rotationY: 0, role: 'display', collides: true },
         'wide-pedestal-r',
+        { skipIfOverlaps: true, clearanceM: 0.35 },
       );
       addFurn(
-        { kind: 'planter', x: rightBayX + 2.6, z: sideWallZ, w: 0.98, d: 0.98, h: 1.55, rotationY: 0.4, role: 'foliage', collides: true },
+        { kind: 'planter', x: rightBayX + 2.6, z: sideWallZ, w: 0.98, d: 0.98, h: 1.55, rotationY: 0, role: 'foliage', collides: true },
         'wide-planter-r',
+        { skipIfOverlaps: true, clearanceM: 0.45 },
       );
       addFurn(
         { kind: 'bench', x: rightBayX + 0.8, z: sideWallZ + frontStep * 2.8, w: 2.8, d: 0.82, h: 0.48, rotationY: 0, role: 'seating', collides: true },
         'wide-bench-r',
+        { skipIfOverlaps: true, clearanceM: 0.35 },
       );
     }
   }

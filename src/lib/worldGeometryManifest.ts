@@ -1108,6 +1108,48 @@ export const NOCTURNE_BUILDING_STANDARD = Object.freeze({
     handrailThicknessRatio: 0.8,
     handrailMinThicknessM: 0.14,
   }),
+  interior: Object.freeze({
+    corridors: Object.freeze({
+      mainPublicMinM: 3.6,
+      secondaryMinM: 2.4,
+      roomAisleMinM: 1.5,
+      turningClearanceM: 1.8,
+    }),
+    partitions: Object.freeze({
+      standardThicknessM: 0.36,
+      thicknessMinM: 0.34,
+      thicknessMaxM: 0.38,
+      junctionOverlapM: 0.03,
+    }),
+    pillars: Object.freeze({
+      minRouteClearanceM: 0.6,
+      atriumCornerFootprintM: 0.64,
+      atriumCornerInsetFromClearEdgeM: 0.26,
+      atriumCornerShaftWidthM: 0.42,
+      atriumCornerBaseHeightM: 0.34,
+      atriumCornerCapWidthM: 0.56,
+      atriumCornerCapHeightM: 0.22,
+    }),
+    boardsAndSignage: Object.freeze({
+      wallRevealM: 0.012,
+      roomPortalSignThicknessM: 0.12,
+      roomPortalSignHeightM: 0.92,
+      roomPortalSignCenterOffsetY: 3.72,
+      roomPortalSignPlaneOffsetM: 0.065,
+      minMountBottomY: 0.4,
+      maxCeilingMarginM: 0.25,
+    }),
+    verticalClearance: Object.freeze({
+      minHeadroomM: 2.4,
+      portalClearHeightM: 3.25,
+      elevatorDoorHeightM: 2.45,
+      elevatorShaftOffsetFromAtriumM: 2.6,
+      elevatorShaftWidthM: 4.4,
+      elevatorShaftDepthM: 4.4,
+      elevatorLobbyMinDepthM: 2.4,
+      stairClearWidthMinM: 3.6,
+    }),
+  }),
   materialsAndLighting: Object.freeze({
     colorTextureSpace: 'srgb' as const,
     dataTextureSpace: 'linear' as const,
@@ -1129,6 +1171,69 @@ export const NOCTURNE_BUILDING_STANDARD = Object.freeze({
     mobileUsesLightweightTier: true,
   }),
 });
+
+export interface AtriumCornerColumnSpec {
+  idSuffix: 'nw' | 'ne' | 'sw' | 'se';
+  x: number;
+  z: number;
+  footprintM: number;
+  shaftWidthM: number;
+  baseHeightM: number;
+  capWidthM: number;
+  capHeightM: number;
+}
+
+/**
+ * Single source of truth for the four structural atrium-edge columns shared by
+ * physics colliders (`nocturneBuildingSpecs.ts`) and rendered meshes
+ * (`nocturneArchitectureBuilder.ts`).
+ */
+export function getAtriumCornerColumnSpecs(
+  atriumWidthM: number,
+  atriumDepthM: number,
+): AtriumCornerColumnSpec[] {
+  const {
+    atriumCornerFootprintM,
+    atriumCornerInsetFromClearEdgeM,
+    atriumCornerShaftWidthM,
+    atriumCornerBaseHeightM,
+    atriumCornerCapWidthM,
+    atriumCornerCapHeightM,
+  } = NOCTURNE_BUILDING_STANDARD.interior.pillars;
+  const atriumClearHalfW = atriumWidthM * 0.5 + 2.4;
+  const atriumClearHalfD = atriumDepthM * 0.5 + 2.4;
+  const cx = atriumClearHalfW - atriumCornerFootprintM * 0.5 - atriumCornerInsetFromClearEdgeM;
+  const cz = atriumClearHalfD - atriumCornerFootprintM * 0.5 - atriumCornerInsetFromClearEdgeM;
+  const specs: AtriumCornerColumnSpec[] = [];
+  for (const sx of [-1, 1] as const) {
+    for (const sz of [-1, 1] as const) {
+      specs.push({
+        idSuffix: `${sz < 0 ? 'n' : 's'}${sx < 0 ? 'w' : 'e'}` as 'nw' | 'ne' | 'sw' | 'se',
+        x: sx * cx,
+        z: sz * cz,
+        footprintM: atriumCornerFootprintM,
+        shaftWidthM: atriumCornerShaftWidthM,
+        baseHeightM: atriumCornerBaseHeightM,
+        capWidthM: atriumCornerCapWidthM,
+        capHeightM: atriumCornerCapHeightM,
+      });
+    }
+  }
+  return specs;
+}
+
+/**
+ * Shared ceiling datum for any building floor: underside of the slab above, or
+ * underside of the structural roof slab on the top floor.
+ */
+export function getFloorCeilingElevationY(
+  floors: ReadonlyArray<{ elevationY: number; slabThicknessM: number }>,
+  floorIndex: number,
+  shellHeightM: number,
+): number {
+  const nextFloor = floors[floorIndex + 1];
+  return nextFloor ? nextFloor.elevationY - nextFloor.slabThicknessM : shellHeightM;
+}
 
 /** Single source of truth for elevated road bridge deck and sloped ramp alignment. */
 export const BRIDGE_DECK_STANDARD = Object.freeze({

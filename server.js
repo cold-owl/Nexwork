@@ -6057,7 +6057,117 @@ function attachNocturneRealtimeHub(server, store2, _sessionCookieName = "draftwo
   };
 }
 
+// src/lib/boundedFetch.ts
+var DEFAULT_MAX_RESPONSE_BODY_BYTES = 5 * 1024 * 1024;
+var ResponseBodyTooLargeError = class extends Error {
+  constructor(limitBytes) {
+    super(`Response body exceeded the ${limitBytes}-byte limit.`);
+    this.name = "ResponseBodyTooLargeError";
+  }
+};
+var InvalidResponseContentLengthError = class extends Error {
+  constructor() {
+    super("Response returned an invalid Content-Length header.");
+    this.name = "InvalidResponseContentLengthError";
+  }
+};
+async function fetchResponseWithTimeout(fetchImpl, url, init, options) {
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(1, options.timeoutMs) : 1e4;
+  const maxResponseBytes = Number.isSafeInteger(options.maxResponseBytes) && (options.maxResponseBytes ?? 0) > 0 ? options.maxResponseBytes : DEFAULT_MAX_RESPONSE_BODY_BYTES;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let reader = null;
+  let removeAbortListener = null;
+  try {
+    const response = await fetchImpl(url, {
+      ...init,
+      // OAuth credentials and provider API tokens must never follow a redirect
+      // to an origin that was not explicitly configured.
+      redirect: init.redirect ?? "manual",
+      signal: controller.signal
+    });
+    const lengthHeader = response.headers.get("content-length");
+    if (lengthHeader !== null) {
+      const declaredLength = Number(lengthHeader);
+      if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
+        void response.body?.cancel().catch(() => {
+        });
+        throw new InvalidResponseContentLengthError();
+      }
+      if (declaredLength > maxResponseBytes) {
+        await response.body?.cancel().catch(() => {
+        });
+        throw new ResponseBodyTooLargeError(maxResponseBytes);
+      }
+    }
+    if (!response.body) {
+      if (controller.signal.aborted) {
+        throw new DOMException("Upstream response timed out.", "AbortError");
+      }
+      return new Response(null, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers
+      });
+    }
+    reader = response.body.getReader();
+    let rejectAborted;
+    const aborted = new Promise((_, reject) => {
+      rejectAborted = reject;
+    });
+    const onAbort = () => rejectAborted(new DOMException("Upstream response body timed out.", "AbortError"));
+    if (controller.signal.aborted) onAbort();
+    else controller.signal.addEventListener("abort", onAbort, { once: true });
+    removeAbortListener = () => controller.signal.removeEventListener("abort", onAbort);
+    const chunks = [];
+    let totalBytes = 0;
+    while (true) {
+      const part = await Promise.race([reader.read(), aborted]);
+      if (part.done) break;
+      if (!part.value) continue;
+      totalBytes += part.value.byteLength;
+      if (totalBytes > maxResponseBytes) {
+        throw new ResponseBodyTooLargeError(maxResponseBytes);
+      }
+      chunks.push(part.value);
+    }
+    if (controller.signal.aborted) {
+      throw new DOMException("Upstream response body timed out.", "AbortError");
+    }
+    const bytes = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    const bodylessStatus = response.status === 204 || response.status === 205 || response.status === 304;
+    return new Response(!bodylessStatus && totalBytes > 0 ? bytes : null, {
+      status: response.status,
+      statusText: response.statusText,
+      headers
+    });
+  } catch (error) {
+    void reader?.cancel().catch(() => {
+    });
+    if (controller.signal.aborted && !(error instanceof Error && error.name === "AbortError")) {
+      throw new DOMException("Upstream request timed out.", "AbortError");
+    }
+    throw error;
+  } finally {
+    removeAbortListener?.();
+    try {
+      reader?.releaseLock();
+    } catch {
+    }
+    clearTimeout(timer);
+  }
+}
+
 // src/lib/email.ts
+var MAX_EMAIL_PROVIDER_RESPONSE_BYTES = 1024 * 1024;
 var GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 var PRODUCTION_GMAIL_CALLBACK_URI = "https://draftwork-api.saikiadhrishit.workers.dev/api/email/gmail/oauth/callback";
 var GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -6323,13 +6433,10 @@ ${body.join("\r\n")}`;
   return { ok: true, raw, encodedRaw };
 }
 async function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  return fetchResponseWithTimeout(fetchImpl, url, init, {
+    timeoutMs,
+    maxResponseBytes: MAX_EMAIL_PROVIDER_RESPONSE_BYTES
+  });
 }
 async function refreshGmailAccessToken(params) {
   const now = (params.nowMs ?? Date.now)();
@@ -6379,11 +6486,12 @@ async function refreshGmailAccessToken(params) {
     return { ok: true, accessToken: data.access_token };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
+    const isTooLarge = err instanceof ResponseBodyTooLargeError;
     return {
       ok: false,
       status: isAbort ? 504 : 502,
-      retryable: true,
-      error: isAbort ? "Gmail token refresh timed out." : "Unable to reach Google OAuth token endpoint."
+      retryable: !isTooLarge,
+      error: isAbort ? "Gmail token refresh timed out." : isTooLarge ? "Google OAuth returned an oversized token response." : "Unable to reach Google OAuth token endpoint."
     };
   }
 }
@@ -6445,12 +6553,13 @@ async function sendViaGmailOnce(config, encodedRaw, options, forceRefresh) {
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
+    const isTooLarge = err instanceof ResponseBodyTooLargeError;
     return {
       ok: false,
       provider: "gmail",
       status: isAbort ? 504 : 502,
-      retryable: true,
-      error: isAbort ? "Gmail API send timed out." : "Unable to reach Gmail API endpoint."
+      retryable: !isTooLarge,
+      error: isAbort ? "Gmail API send timed out." : isTooLarge ? "Gmail API returned an oversized response." : "Unable to reach Gmail API endpoint."
     };
   }
 }
@@ -6500,12 +6609,13 @@ async function sendViaResendOnce(config, message, options) {
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === "AbortError";
+    const isTooLarge = err instanceof ResponseBodyTooLargeError;
     return {
       ok: false,
       provider: "resend",
       status: isAbort ? 504 : 502,
-      retryable: true,
-      error: isAbort ? "Resend API send timed out." : "Unable to reach Resend API endpoint."
+      retryable: !isTooLarge,
+      error: isAbort ? "Resend API send timed out." : isTooLarge ? "Resend API returned an oversized response." : "Unable to reach Resend API endpoint."
     };
   }
 }
@@ -9031,6 +9141,7 @@ function computeRetryDelayMs(attempt, policy = DEFAULT_AI_RETRY_POLICY) {
   const exp = Math.min(policy.maxDelayMs, policy.baseDelayMs * Math.pow(2, Math.max(0, attempt)));
   return Math.max(0, Math.round(exp));
 }
+var MAX_AI_RESPONSE_BYTES = 2 * 1024 * 1024;
 async function fetchWithRetryPolicy(url, init, options = {}) {
   const timeoutMs = clampTimeoutMs(options.timeoutMs);
   const policy = options.policy ?? DEFAULT_AI_RETRY_POLICY;
@@ -9038,10 +9149,13 @@ async function fetchWithRetryPolicy(url, init, options = {}) {
   let lastResponse = null;
   let lastError = null;
   for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const response = await doFetch(url, { ...init, redirect: "manual", signal: controller.signal });
+      const response = await fetchResponseWithTimeout(
+        doFetch,
+        url,
+        { ...init, redirect: "manual" },
+        { timeoutMs, maxResponseBytes: MAX_AI_RESPONSE_BYTES }
+      );
       if (response.status >= 300 && response.status < 400) {
         const redirectErr = new Error("AI endpoint redirect responses are rejected for security reasons.");
         redirectErr.name = "RedirectBlockedError";
@@ -9055,12 +9169,10 @@ async function fetchWithRetryPolicy(url, init, options = {}) {
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     } catch (err) {
       lastError = err;
-      const isNonRetryable = err instanceof Error && (err.name === "AbortError" || err.name === "RedirectBlockedError");
+      const isNonRetryable = err instanceof Error && (err.name === "AbortError" || err.name === "RedirectBlockedError" || err instanceof ResponseBodyTooLargeError);
       if (isNonRetryable || attempt === policy.maxRetries) throw err;
       const delay = computeRetryDelayMs(attempt, policy);
       if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
-    } finally {
-      clearTimeout(timer);
     }
   }
   if (lastResponse) return lastResponse;
@@ -26987,6 +27099,15 @@ async function startServer() {
       res.setHeader("Cache-Control", "no-store");
     }
     next();
+  });
+  app.get("/api/health/ready", (_req, res) => {
+    const ready = store instanceof PreviewStore;
+    res.setHeader("Cache-Control", "no-store");
+    res.status(ready ? 200 : 503).json({
+      status: ready ? "ready" : "degraded",
+      db: ready,
+      runtime: "preview-express"
+    });
   });
   app.get("/api/health", (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
