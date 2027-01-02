@@ -2169,15 +2169,11 @@ function buildCivicEntrancePlaza(
 
   // Draftwork Park — reuses existing Commons Garden Courtyard & Gathering Plaza assets
   if (spec.districtId === 'commons') {
-    const rippleGeo = trackGeo(geos, new THREE.RingGeometry(0.9, 1.15, 24));
-    const rippleSouth = new THREE.Mesh(rippleGeo, mats.fountainRipple);
-    rippleSouth.rotation.x = -Math.PI / 2;
-    rippleSouth.position.set(-18, leftRippleY, 25);
-    pg.add(rippleSouth);
-    const rippleNorth = new THREE.Mesh(rippleGeo, mats.fountainRipple);
-    rippleNorth.rotation.x = -Math.PI / 2;
-    rippleNorth.position.set(18, rightRippleY, 25);
-    pg.add(rippleNorth);
+    // Reuse the canonical pool ripples created from CIVIC_PLAZA_LAYOUT.
+    // Creating a second pair at the same coordinates caused coplanar overlap
+    // (z-fighting) and made the water read as a clipped/half-rendered fountain.
+    const rippleSouth = ripple;
+    const rippleNorth = secondaryRipples[0] ?? null;
 
     // Additional poolside overlook & lawn grove benches (warm timber + dark bronze legs)
     for (const b of DRAFTWORK_PARK_BENCHES) {
@@ -2326,7 +2322,9 @@ function buildCivicEntrancePlaza(
       plazaInteractables.push(hit);
     }
 
-    parkAmbient = { rippleSouth, rippleNorth, breezeCrowns, lanternMat: mats.lightPrimaryWarm };
+    if (rippleSouth && rippleNorth) {
+      parkAmbient = { rippleSouth, rippleNorth, breezeCrowns, lanternMat: mats.lightPrimaryWarm };
+    }
   }
 
   g.add(pg);
@@ -2824,8 +2822,12 @@ export function buildNocturneMasterplan(
     districts[d.id] = handle;
     doorRigs.set(shell.doorRig.doorId, shell.doorRig);
     interactableMeshes.push(...shell.interactableMeshes, ...plazaInteractables);
-    if (ripple) fountains.push({ ripple, phase: i * 0.37 });
-    secondaryRipples.forEach((sr, sIdx) => fountains.push({ ripple: sr, phase: i * 0.37 + 0.52 + sIdx * 0.19 }));
+    // Commons pool ripples are animated by the dedicated Park ambient controller.
+    // All other district ripples use the shared fountain animation below.
+    if (d.id !== 'commons') {
+      if (ripple) fountains.push({ ripple, phase: i * 0.37 });
+      secondaryRipples.forEach((sr, sIdx) => fountains.push({ ripple: sr, phase: i * 0.37 + 0.52 + sIdx * 0.19 }));
+    }
     kineticSculptures.push(...kineticRings);
     holoHeaderHalos.push(...holoHalos);
     if (parkAmbient) parkAmbientRuntime = parkAmbient;
