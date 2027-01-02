@@ -1807,34 +1807,8 @@ export function appendMasterplanPhysics(
     const mz = (tr.sz + tr.ez) * 0.5;
     const cosR = Math.cos(tr.angle);
     const sinR = Math.sin(tr.angle);
-    const deckTopY = BRIDGE_DECK_STANDARD.deckTopY;
-    // The rendered bridge is a raised road slab with two raised pedestrian
-    // sidewalks. Register all three surfaces so walking, driving and camera
-    // support use the same heights and footprints as the visible mesh.
-    pushDeck(world, {
-      id: `${tr.seg.id}:deck`,
-      centerX: mx,
-      centerZ: mz,
-      rotY: tr.angle,
-      halfWidthM: tr.seg.widthM * 0.5,
-      halfLengthM: tr.length * 0.5,
-      startY: deckTopY,
-      endY: deckTopY,
-      surface: 'concrete',
-    });
+    const deckY = BRIDGE_DECK_STANDARD.deckGroupY;
     for (const side of [-1, 1]) {
-      const sideOffset = side * (tr.seg.widthM * 0.5 + BRIDGE_DECK_STANDARD.sidewalkCenterOffsetM);
-      pushDeck(world, {
-        id: `${tr.seg.id}:sidewalk:${side < 0 ? 'l' : 'r'}`,
-        centerX: mx + sideOffset * cosR,
-        centerZ: mz - sideOffset * sinR,
-        rotY: tr.angle,
-        halfWidthM: BRIDGE_DECK_STANDARD.sidewalkWidthM * 0.5,
-        halfLengthM: tr.length * 0.5,
-        startY: BRIDGE_DECK_STANDARD.deckGroupY + BRIDGE_DECK_STANDARD.sidewalkCenterY + BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5,
-        endY: BRIDGE_DECK_STANDARD.deckGroupY + BRIDGE_DECK_STANDARD.sidewalkCenterY + BRIDGE_DECK_STANDARD.sidewalkThicknessM * 0.5,
-        surface: 'concrete',
-      });
       const lx = side * (tr.seg.widthM * 0.5 + 3.95);
       pushOBB(world, {
         id: `${tr.seg.id}:parapet:${side < 0 ? 'l' : 'r'}`,
@@ -1845,27 +1819,9 @@ export function appendMasterplanPhysics(
         rotY: tr.angle,
         halfWidthM: 0.14,
         halfDepthM: tr.length * 0.5,
-        minY: BRIDGE_DECK_STANDARD.deckGroupY + 0.9,
-        maxY: BRIDGE_DECK_STANDARD.deckGroupY + 2.46,
+        minY: deckY + 0.9,
+        maxY: deckY + 2.46,
         surface: 'glass',
-      });
-    }
-    // Match the rendered sloped approach ramps at both ends. Their horizontal
-    // run (28 m) differs from the pitched mesh hypotenuse used by Three.js.
-    for (const endDir of [-1, 1] as const) {
-      const ramp = computeBridgeRampTransform(tr.length, endDir);
-      const centerX = mx + sinR * ramp.localZ;
-      const centerZ = mz + cosR * ramp.localZ;
-      pushDeck(world, {
-        id: `${tr.seg.id}:ramp:${endDir < 0 ? 'in' : 'out'}`,
-        centerX,
-        centerZ,
-        rotY: tr.angle,
-        halfWidthM: (tr.seg.widthM + BRIDGE_DECK_STANDARD.sidewalkOuterExtensionM * 2) * 0.5,
-        halfLengthM: BRIDGE_DECK_STANDARD.rampLengthM * 0.5,
-        startY: endDir < 0 ? 0 : deckTopY,
-        endY: endDir < 0 ? deckTopY : 0,
-        surface: 'concrete',
       });
     }
     const pierCount = Math.max(2, Math.floor(tr.length / 90));
