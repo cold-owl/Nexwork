@@ -10,6 +10,8 @@ import {
   GMAIL_SEND_API_URL,
   GMAIL_SEND_SCOPE,
   GOOGLE_OAUTH_TOKEN_URL,
+  MAX_EMAIL_PROVIDER_RESPONSE_BYTES,
+  exchangeGmailAuthCode,
   PRODUCTION_GMAIL_CALLBACK_URI,
   PRODUCTION_GMAIL_LAUNCH_URI,
   RESEND_SEND_API_URL,
@@ -187,6 +189,44 @@ function mockJsonResponse(body: unknown, status = 200): Response {
     headers: { 'content-type': 'application/json' },
   });
 }
+
+test('Gmail OAuth token exchange times out while reading a stalled response body', async () => {
+  const result = await exchangeGmailAuthCode({
+    clientId: 'client-id',
+    clientSecret: 'client-secret',
+    code: 'authorization-code',
+    codeVerifier: 'verifier',
+    redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
+    timeoutMs: 15,
+    fetchImpl: async () => new Response(new ReadableStream<Uint8Array>({
+      start() {
+        // The mock returns headers immediately but never completes its body.
+      },
+    }), { status: 200 }),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.equal(result.status, 504);
+    assert.match(result.error, /timed out/i);
+  }
+});
+
+test('Gmail OAuth token exchange rejects oversized provider responses', async () => {
+  const result = await exchangeGmailAuthCode({
+    clientId: 'client-id',
+    clientSecret: 'client-secret',
+    code: 'authorization-code',
+    codeVerifier: 'verifier',
+    redirectUri: PRODUCTION_GMAIL_CALLBACK_URI,
+    timeoutMs: 1000,
+    fetchImpl: async () => new Response('x'.repeat(MAX_EMAIL_PROVIDER_RESPONSE_BYTES + 1), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.status, 502);
+});
 
 test('email provider abstraction selects gmail, resend, or none honestly without exposing secrets', () => {
   const gmailHealth = getEmailProviderHealth({
