@@ -984,33 +984,45 @@ export async function handleV8NysorLobbyWorkerRoute(
         .bind(...binds)
         .all<QuestRow & { author_display_name?: string | null; author_username?: string | null; parent_slug?: string | null; parent_title?: string | null }>();
       const quests = rows.results ?? [];
+      const questIds = quests.map((quest) => quest.id);
+      const questPlaceholders = questIds.map(() => '?').join(', ');
+      const hasQuests = questIds.length > 0;
       const [claimCounts, childStats, subCounts, authorRanks, viewerClaimsRes, viewerSubsRes] = await Promise.all([
-        env.DB.prepare('SELECT quest_id, COUNT(*) AS cnt FROM nysor_quest_claims GROUP BY quest_id').all<{ quest_id: string; cnt: number }>().catch(() => ({ results: [] })),
-        env.DB.prepare(
-          `SELECT q.parent_quest_id, COUNT(*) AS total,
-                  COUNT(DISTINCT CASE WHEN s.status = 'accepted' THEN q.id END) AS completed
-           FROM nysor_quests q
-           LEFT JOIN nysor_quest_submissions s ON s.quest_id = q.id
-           WHERE q.parent_quest_id IS NOT NULL
-           GROUP BY q.parent_quest_id`,
-        ).all<{ parent_quest_id: string; total: number; completed: number }>().catch(() => ({ results: [] })),
-        env.DB.prepare('SELECT quest_id, COUNT(*) AS cnt FROM nysor_quest_submissions GROUP BY quest_id')
-          .all<{ quest_id: string; cnt: number }>()
-          .catch(() => ({ results: [] })),
-        resolveRankMapForUsers(env, quests.map((q) => q.created_by_user_id)),
-        viewer
-          ? env.DB.prepare('SELECT quest_id FROM nysor_quest_claims WHERE user_id = ?')
-              .bind(viewer.id)
-              .all<{ quest_id: string }>()
-              .catch(() => ({ results: [] }))
-          : Promise.resolve({ results: [] as Array<{ quest_id: string }> }),
-        viewer
+        hasQuests
           ? env.DB.prepare(
-              'SELECT quest_id, status, created_at FROM nysor_quest_submissions WHERE user_id = ? ORDER BY created_at DESC',
-            )
-              .bind(viewer.id)
-              .all<{ quest_id: string; status: NysorSubmissionStatus; created_at: string }>()
-              .catch(() => ({ results: [] }))
+              `SELECT quest_id, COUNT(*) AS cnt FROM nysor_quest_claims
+               WHERE quest_id IN (${questPlaceholders}) GROUP BY quest_id`,
+            ).bind(...questIds).all<{ quest_id: string; cnt: number }>().catch(() => ({ results: [] }))
+          : Promise.resolve({ results: [] as Array<{ quest_id: string; cnt: number }> }),
+        hasQuests
+          ? env.DB.prepare(
+              `SELECT q.parent_quest_id, COUNT(*) AS total,
+                      COUNT(DISTINCT CASE WHEN s.status = 'accepted' THEN q.id END) AS completed
+               FROM nysor_quests q
+               LEFT JOIN nysor_quest_submissions s ON s.quest_id = q.id
+               WHERE q.parent_quest_id IN (${questPlaceholders})
+               GROUP BY q.parent_quest_id`,
+            ).bind(...questIds).all<{ parent_quest_id: string; total: number; completed: number }>().catch(() => ({ results: [] }))
+          : Promise.resolve({ results: [] as Array<{ parent_quest_id: string; total: number; completed: number }> }),
+        hasQuests
+          ? env.DB.prepare(
+              `SELECT quest_id, COUNT(*) AS cnt FROM nysor_quest_submissions
+               WHERE quest_id IN (${questPlaceholders}) GROUP BY quest_id`,
+            ).bind(...questIds).all<{ quest_id: string; cnt: number }>().catch(() => ({ results: [] }))
+          : Promise.resolve({ results: [] as Array<{ quest_id: string; cnt: number }> }),
+        resolveRankMapForUsers(env, quests.map((quest) => quest.created_by_user_id)),
+        viewer && hasQuests
+          ? env.DB.prepare(
+              `SELECT quest_id FROM nysor_quest_claims
+               WHERE user_id = ? AND quest_id IN (${questPlaceholders})`,
+            ).bind(viewer.id, ...questIds).all<{ quest_id: string }>().catch(() => ({ results: [] }))
+          : Promise.resolve({ results: [] as Array<{ quest_id: string }> }),
+        viewer && hasQuests
+          ? env.DB.prepare(
+              `SELECT quest_id, status, created_at FROM nysor_quest_submissions
+               WHERE user_id = ? AND quest_id IN (${questPlaceholders})
+               ORDER BY created_at DESC`,
+            ).bind(viewer.id, ...questIds).all<{ quest_id: string; status: NysorSubmissionStatus; created_at: string }>().catch(() => ({ results: [] }))
           : Promise.resolve({ results: [] as Array<{ quest_id: string; status: NysorSubmissionStatus; created_at: string }> }),
       ]);
       const claimsMap = new Map((claimCounts.results ?? []).map((r) => [r.quest_id, Number(r.cnt)]));
