@@ -129,6 +129,53 @@ test('apiRequest sends X-Draftwork-Cookie-Only on same-origin auth and handles b
   }
 });
 
+test('cookie-only login and registration omit stale bearer credentials', async () => {
+  const originalFetch = globalThis.fetch;
+  const captured: Array<{ url: string; authorization: string | null; cookieOnly: string | null }> = [];
+  setAuthToken('previous-account-bearer-token');
+
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      captured.push({
+        url: String(input),
+        authorization: headers.get('Authorization'),
+        cookieOnly: headers.get('X-Draftwork-Cookie-Only'),
+      });
+      return new Response(JSON.stringify({ user: { id: 'next-user', username: 'next-user' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'next@example.test', password: 'TestPassword123!' }),
+    });
+    await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        displayName: 'Next User',
+        username: 'next-user',
+        email: 'next@example.test',
+        password: 'TestPassword123!',
+        skills: [],
+      }),
+    });
+    await apiRequest('/api/auth/me');
+
+    assert.equal(captured.length, 3);
+    assert.equal(captured[0].authorization, null);
+    assert.equal(captured[1].authorization, null);
+    assert.equal(captured[0].cookieOnly, '1');
+    assert.equal(captured[1].cookieOnly, '1');
+    assert.equal(captured[2].authorization, 'Bearer previous-account-bearer-token');
+  } finally {
+    globalThis.fetch = originalFetch;
+    setAuthToken(null);
+  }
+});
+
 test('apiRequest rejects successful SPA HTML fallbacks instead of returning null', async () => {
   const originalFetch = globalThis.fetch;
   setAuthToken(null);
