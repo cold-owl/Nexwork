@@ -199,7 +199,7 @@ function buildInstancedStreetlights(
   parent: THREE.Object3D,
   geos: THREE.BufferGeometry[],
   mats: NocturneMaterialLibrary,
-  positions: Array<{ x: number; z: number; yaw: number }>,
+  positions: Array<{ x: number; z: number; yaw: number; baseY?: number }>,
 ) {
   if (positions.length === 0) return;
   const plinthGeo = trackGeo(geos, new THREE.CylinderGeometry(CIVIC_STREETLIGHT_GEOMETRY.plinthTopRadiusM, CIVIC_STREETLIGHT_GEOMETRY.plinthBottomRadiusM, CIVIC_STREETLIGHT_GEOMETRY.plinthHeightM, 8));
@@ -237,38 +237,39 @@ function buildInstancedStreetlights(
     bucket.forEach((p, idx) => {
       const cosY = Math.cos(p.yaw);
       const sinY = Math.sin(p.yaw);
-      dummy.position.set(p.x, CIVIC_STREETLIGHT_GEOMETRY.plinthCenterY, p.z);
+      const baseY = Number.isFinite(p.baseY) ? (p.baseY ?? 0) : 0;
+      dummy.position.set(p.x, baseY + CIVIC_STREETLIGHT_GEOMETRY.plinthCenterY, p.z);
       dummy.rotation.set(0, p.yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       plinths.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x, CIVIC_STREETLIGHT_GEOMETRY.baseRingCenterY, p.z);
+      dummy.position.set(p.x, baseY + CIVIC_STREETLIGHT_GEOMETRY.baseRingCenterY, p.z);
       dummy.rotation.set(Math.PI * 0.5, 0, p.yaw);
       dummy.updateMatrix();
       baseRings.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x, CIVIC_STREETLIGHT_GEOMETRY.poleCenterY, p.z);
+      dummy.position.set(p.x, baseY + CIVIC_STREETLIGHT_GEOMETRY.poleCenterY, p.z);
       dummy.rotation.set(0, p.yaw, 0);
       dummy.updateMatrix();
       poles.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x + cosY * 0.14, 5.8, p.z - sinY * 0.14);
+      dummy.position.set(p.x + cosY * 0.14, baseY + 5.8, p.z - sinY * 0.14);
       dummy.updateMatrix();
       spines.setMatrixAt(idx, dummy.matrix);
 
       // Swept asymmetric cantilevered wing spanning both street and sidewalk
-      dummy.position.set(p.x + cosY * 0.82, 10.1, p.z - sinY * 0.82);
+      dummy.position.set(p.x + cosY * 0.82, baseY + 10.1, p.z - sinY * 0.82);
       dummy.rotation.set(0, p.yaw, 0.08);
       dummy.updateMatrix();
       arms.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x + cosY * 1.92, 10.22, p.z - sinY * 1.92);
+      dummy.position.set(p.x + cosY * 1.92, baseY + 10.22, p.z - sinY * 1.92);
       dummy.rotation.set(0, p.yaw, 0.04);
       dummy.updateMatrix();
       blades.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(p.x + cosY * 1.92, 10.12, p.z - sinY * 1.92);
+      dummy.position.set(p.x + cosY * 1.92, baseY + 10.12, p.z - sinY * 1.92);
       dummy.rotation.set(0, p.yaw, 0.04);
       dummy.updateMatrix();
       lamps.setMatrixAt(idx, dummy.matrix);
