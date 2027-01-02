@@ -473,8 +473,14 @@ export async function handleEconomyWorkerRoute(
           }>(),
           loadRewardPolicies(env.DB),
           env.DB.prepare(
-            `SELECT id, user_id, policy_key, source_system, source_event_id, proposed_dp, reason, status, created_at
-             FROM dp_pending_rewards WHERE status = 'pending' ORDER BY created_at ASC LIMIT 50`,
+            `SELECT p.id, p.user_id, u.username, p.policy_key, p.source_system, p.source_event_id,
+                    p.proposed_dp, p.reason, p.status, p.reviewed_by_user_id, p.review_note,
+                    p.created_at, p.updated_at
+             FROM dp_pending_rewards p
+             LEFT JOIN users u ON u.id = p.user_id
+             WHERE p.status IN ('approved', 'pending')
+             ORDER BY CASE p.status WHEN 'approved' THEN 0 ELSE 1 END, p.created_at ASC
+             LIMIT 50`,
           ).all(),
           env.DB.prepare(
             `SELECT id, user_id, signal_type, severity, source_system, detail, status, created_at
