@@ -1814,7 +1814,7 @@ async function handleNetworkRouteInner(
             AND m.sender_id <> ?
             AND m.is_deleted = 0
             AND (p.last_read_at IS NULL OR m.created_at > p.last_read_at)
-           WHERE p.user_id = ? AND p.archived = 0
+           WHERE p.user_id = ?
              AND p.conversation_id IN (${placeholders})
            GROUP BY p.conversation_id`,
         ).bind(auth.user.id, auth.user.id, ...chunk).all<{ conversation_id: string; cnt: number }>(),
