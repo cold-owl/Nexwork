@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -5,6 +6,8 @@ import path from 'node:path';
 import {
   VEHICLE_BOOST_SPEED_MPS,
   VEHICLE_COLLISION_RADIUS_M,
+  VEHICLE_COLLISION_FRONT_OFFSET_M,
+  VEHICLE_COLLISION_SAMPLE_OFFSETS_M,
   VEHICLE_MAX_SPEED_MPS,
   VEHICLE_MOVEMENT_CONFIG,
   VEHICLE_REVERSE_SPEED_MPS,
@@ -165,9 +168,52 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
       );
     }
     assert.ok(
-      hit.z <= 12 - VEHICLE_COLLISION_RADIUS_M + 0.03,
-      `40 m/s boosted vehicle tunneled past wall: z=${hit.z}`,
+      hit.z <= 12 - VEHICLE_COLLISION_FRONT_OFFSET_M - VEHICLE_COLLISION_RADIUS_M + 0.03,
+      `40 m/s boosted vehicle nose tunneled past wall: z=${hit.z}`,
     );
+  });
+
+  it('uses the rendered nose and side pods when resolving vehicle collisions', () => {
+    const dt = 1 / 60;
+
+    const noseWorld = makeOpenWorld();
+    noseWorld.colliders.push({
+      id: 'nose-wall',
+      category: 'wall',
+      minX: -3,
+      maxX: 3,
+      minY: 0,
+      maxY: 3,
+      minZ: 5,
+      maxZ: 5.2,
+    });
+    let nose = createInitialPlayerState(0, 0, 0, 0);
+    for (let i = 0; i < 80; i++) {
+      nose = stepPlayerPhysics(nose, { moveX: 0, moveZ: 1, run: false, vehicleMode: true }, noseWorld, dt);
+    }
+    assert.ok(
+      nose.z <= 5 - VEHICLE_COLLISION_FRONT_OFFSET_M - VEHICLE_COLLISION_RADIUS_M + 0.04,
+      `vehicle nose crossed the wall: z=${nose.z}`,
+    );
+
+    const sideWorld = makeOpenWorld();
+    sideWorld.colliders.push({
+      id: 'side-pod-wall',
+      category: 'wall',
+      minX: 0.98,
+      maxX: 1.2,
+      minY: 0,
+      maxY: 3,
+      minZ: -1.4,
+      maxZ: 1.4,
+    });
+    const side = stepPlayerPhysics(
+      createInitialPlayerState(0, 0, 0, 0),
+      { moveX: 0, moveZ: 0, run: false, vehicleMode: true },
+      sideWorld,
+      dt,
+    );
+    assert.ok(side.x < -0.04, `side pod must be kept clear of the obstacle, got x=${side.x}`);
   });
 
   it('builds a sculpted futuristic hover coupe with 4 repulsors, spoiler, lights, and visible first-person cockpit', () => {
@@ -201,6 +247,35 @@ describe('Phase 3: Complete and visible futuristic hover vehicle system', () => 
       ];
       for (const name of requiredParts) {
         assert.ok(rig.root.getObjectByName(name), `missing vehicle part: ${name}`);
+      }
+
+      // The collision samples must cover the rendered hard-body envelope rather
+      // than just the transform origin. Check the main keel, nose, side pods and
+      // outer side channels at all four XZ bounding corners.
+      rig.root.updateMatrixWorld(true);
+      for (const name of [
+        'vehicle-main-hull',
+        'vehicle-lower-keel',
+        'vehicle-front-splitter',
+        'vehicle-left-pontoon',
+        'vehicle-right-pontoon',
+        'vehicle-left-side-channel-upper',
+        'vehicle-right-side-channel-upper',
+      ]) {
+        const part = rig.root.getObjectByName(name);
+        assert.ok(part, `missing collision-envelope part ${name}`);
+        const bounds = new THREE.Box3().setFromObject(part!);
+        for (const x of [bounds.min.x, bounds.max.x]) {
+          for (const z of [bounds.min.z, bounds.max.z]) {
+            const nearestSample = Math.min(
+              ...VEHICLE_COLLISION_SAMPLE_OFFSETS_M.map((offset) => Math.hypot(x, z - offset)),
+            );
+            assert.ok(
+              nearestSample <= VEHICLE_COLLISION_RADIUS_M + 0.025,
+              `${name} extends outside the physical hovercraft hull at x=${x.toFixed(3)}, z=${z.toFixed(3)} (nearest sample ${nearestSample.toFixed(3)}m)`,
+            );
+          }
+        }
       }
 
       // Third-person driving: exterior body + underglow visible, cockpit hidden.
