@@ -419,7 +419,8 @@ export function buildEnclosedMegabuildingShell(
     } else if (ws.kind === 'slab') {
       addBox(lod3Group, geos, ws.w, ws.h, ws.d, pal.floorMat, ws.x, ws.y, ws.z, false, true);
     } else if (ws.kind === 'ceiling') {
-      addBox(lod3Group, geos, ws.w, ws.h, ws.d, pal.roof, ws.x, ws.y, ws.z, true, true);
+      const ceilingMaterial = ws.glazed ? mats.structuralGlass : pal.roof;
+      addBox(lod3Group, geos, ws.w, ws.h, ws.d, ceilingMaterial, ws.x, ws.y, ws.z, true, true);
     }
   }
 
