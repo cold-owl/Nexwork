@@ -28,6 +28,7 @@ import {
   SKYBRIDGES,
 } from './nocturneTransit.ts';
 import {
+  CIVIC_PORTICO_GEOMETRY,
   CIVIC_PLAZA_LAYOUT,
   civicPlazaLocalToWorld,
   civicPlazaLocalToWorldAABB,
@@ -1328,9 +1329,9 @@ export function appendMasterplanPhysics(
   // 1. All 9 megabuilding entrance porticos (piers + bollards) & civic plaza fixtures
   //    (path bollards, colonnade canopy posts, outer balustrades, holographic monoliths)
   for (const spec of MEGABUILDING_SPECS) {
-    const porticoWidth = spec.doorWidthM + 7.2;
-    const porticoDepth = 9.5;
-    const porticoH = spec.doorHeightM + 2.8;
+    const porticoWidth = spec.doorWidthM + CIVIC_PORTICO_GEOMETRY.widthBeyondDoorM;
+    const porticoDepth = CIVIC_PORTICO_GEOMETRY.depthM;
+    const porticoH = spec.doorHeightM + CIVIC_PORTICO_GEOMETRY.heightBeyondDoorM;
     const faceRot =
       spec.entranceSide === 'north'
         ? Math.PI
@@ -1351,7 +1352,7 @@ export function appendMasterplanPhysics(
     // Portico piers & bollards
     for (const sgn of [-1, 1]) {
       const sideLabel = sgn < 0 ? 'l' : 'r';
-      const pierX = sgn * (porticoWidth * 0.5 - 1.1);
+      const pierX = sgn * (porticoWidth * 0.5 - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM);
       addLocalBoxAsWorldCollider(
         world,
         `${spec.districtId}:portico-pier:${sideLabel}`,
@@ -1361,15 +1362,15 @@ export function appendMasterplanPhysics(
         spec.worldCenterZ + offZ,
         faceRot,
         pierX,
-        porticoDepth - 1.1,
-        2.24,
-        2.24,
+        porticoDepth - CIVIC_PORTICO_GEOMETRY.pierInsetFromOuterEdgeM,
+        CIVIC_PORTICO_GEOMETRY.pierFootprintM,
+        CIVIC_PORTICO_GEOMETRY.pierFootprintM,
         0,
         porticoH + 0.08,
         'concrete',
       );
-      const bolLocalX = sgn * (spec.doorWidthM * 0.5 + 2.05);
-      const bolLocalZ = porticoDepth + 5.6;
+      const bolLocalX = sgn * (spec.doorWidthM * 0.5 + CIVIC_PORTICO_GEOMETRY.bollardDoorClearanceM);
+      const bolLocalZ = porticoDepth + CIVIC_PORTICO_GEOMETRY.bollardForwardOffsetM;
       const bolPos = civicPlazaLocalToWorld(spec, bolLocalX, bolLocalZ, 0);
       pushCylinder(world, {
         id: `${spec.districtId}:portico-bollard:${sideLabel}`,
@@ -1377,7 +1378,7 @@ export function appendMasterplanPhysics(
         role: 'solid',
         x: bolPos.x,
         z: bolPos.z,
-        radius: 0.23,
+        radius: CIVIC_PORTICO_GEOMETRY.bollardCollisionRadiusM,
         minY: 0,
         maxY: 1.18,
         surface: 'metal-walkway',
